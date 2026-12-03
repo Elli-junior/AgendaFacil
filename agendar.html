@@ -19,6 +19,14 @@
             background: linear-gradient(135deg, #14b8a6, #0f766e);
         }
 
+        .bg-teal-500 {
+            background-color: var(--brand-color, #14b8a6) !important;
+        }
+
+        .text-teal-500 {
+            color: var(--brand-color, #14b8a6) !important;
+        }
+
         .card-premium {
             background: #161616;
             border: 1px solid #262626;
@@ -78,6 +86,14 @@
                         <option value="">Carregando serviços...</option>
                     </select>
                 </div>
+                <div id="profissional-container" class="hidden">
+                    <label class="text-[10px] uppercase font-black text-neutral-500 tracking-widest ml-1">
+                        Profissional
+                    </label>
+                    <select id="cliente-profissional" class="w-full p-4 rounded-2xl mt-1.5 text-sm appearance-none">
+                        <option value="owner">Carregando profissionais...</option>
+                    </select>
+                </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label
@@ -106,9 +122,10 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
                 </svg>
             </div>
-            <h2 class="text-2xl font-black text-white uppercase tracking-tight">Confirmado!</h2>
-            <p class="text-neutral-500 mt-3 text-sm leading-relaxed">Seu horário foi reservado com sucesso. O estabelecimento
-                já foi notificado!</p>
+            <h2 id="feedback-titulo" class="text-2xl font-black text-white uppercase tracking-tight">Agendamento recebido</h2>
+            <p id="feedback-mensagem" class="text-neutral-500 mt-3 text-sm leading-relaxed">
+                Seu horário foi reservado com sucesso.
+            </p>
             <button onclick="location.reload()"
                 class="mt-8 text-xs font-bold text-teal-500 uppercase tracking-widest hover:text-white transition">Agendar
                 outro</button>
@@ -116,7 +133,8 @@
 
         <script type="module">
             import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-            import { getFirestore, collection, addDoc, getDocs, getDoc, doc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+            import { getFirestore, collection, getDocs, getDoc, doc, query, where } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+            import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
             const firebaseConfig = {
                 apiKey: "AIzaSyCppcnfUc5N4xuWq0UUmg6_idNLY8vRQdw",
@@ -130,6 +148,8 @@
 
             const app = initializeApp(firebaseConfig);
             const db = getFirestore(app);
+            const functions = getFunctions(app, "us-central1");
+            const criarAgendamentoPublico = httpsCallable(functions, "criarAgendamentoPublico");
 
             const urlParams = new URLSearchParams(window.location.search);
             const BARBER_ID = urlParams.get('id');
@@ -142,55 +162,91 @@
             async function inicializarPagina() {
                 console.log("Tentando carregar serviços para o ID:", BARBER_ID);
                 try {
-                    // 1. Testa se o Firebase responde para o Perfil
                     const perfilSnap = await getDoc(doc(db, "perfis", BARBER_ID));
-                    if (perfilSnap.exists()) {
-                        document.getElementById("nome-barbearia").innerText = perfilSnap.data().nomeBarbearia;
-                        console.log("Perfil encontrado!");
+                    if (!perfilSnap.exists()) {
+                        throw new Error("Negócio não encontrado.");
                     }
 
-                    // 2. Busca simplificada de serviços
+                    const profile = perfilSnap.data();
+                    const expiration = profile.expiraEm && typeof profile.expiraEm.toDate === "function"
+                        ? profile.expiraEm.toDate()
+                        : null;
+                    const subscriptionValid = expiration > new Date()
+                        && (
+                            profile.statusPagamento === "teste"
+                            || (
+                                profile.statusPagamento === "ativo"
+                                && (profile.statusAssinatura === "ativa" || !profile.statusAssinatura)
+                            )
+                        );
+                    if (!subscriptionValid) {
+                        throw new Error("Este link de agendamento está temporariamente indisponível.");
+                    }
+
+                    document.getElementById("nome-barbearia").innerText = profile.nomeBarbearia || "Profissional";
+                    const teamBrandingActive = profile.statusPagamento === "ativo"
+                        && profile.statusAssinatura === "ativa"
+                        && profile.planoId === "equipe";
+                    if (teamBrandingActive && profile.corTema && /^#[0-9a-f]{6}$/i.test(profile.corTema)) {
+                        document.documentElement.style.setProperty("--brand-color", profile.corTema);
+                    }
+
                     const q = query(collection(db, "servicos"), where("userId", "==", BARBER_ID));
                     const snap = await getDocs(q);
-
-                    console.log("Resultado da busca (tamanho):", snap.size);
-
-                    let html = '<option value="">Selecione o serviço...</option>';
-
+                    const serviceSelect = document.getElementById("cliente-servico");
+                    serviceSelect.replaceChildren(new Option("Selecione o serviço...", ""));
+                    snap.forEach((serviceDoc) => {
+                        const service = serviceDoc.data();
+                        serviceSelect.add(new Option(
+                            `${service.nome} - R$ ${Number(service.preco).toFixed(2)}`,
+                            serviceDoc.id
+                        ));
+                    });
                     if (snap.empty) {
-                        console.warn("A busca retornou zero documentos para este userId.");
-                        html = '<option value="">Nenhum serviço disponível.</option>';
-                    } else {
-                        snap.forEach(doc => {
-                            const s = doc.data();
-                            html += `<option value="${s.preco}" data-nome="${s.nome}">${s.nome} - R$ ${Number(s.preco).toFixed(2)}</option>`;
-                        });
+                        serviceSelect.replaceChildren(new Option("Nenhum serviço disponível.", ""));
                     }
-                    document.getElementById("cliente-servico").innerHTML = html;
+
+                    if (profile.planoId === "equipe") {
+                        const professionalContainer = document.getElementById("profissional-container");
+                        const professionalSelect = document.getElementById("cliente-profissional");
+                        professionalSelect.replaceChildren(new Option(profile.nomeBarbearia || "Titular", "owner"));
+                        const professionals = await getDocs(query(
+                            collection(db, "profissionais"),
+                            where("ownerUid", "==", BARBER_ID),
+                            where("active", "==", true)
+                        ));
+                        professionals.forEach((professionalDoc) => {
+                            professionalSelect.add(new Option(
+                                professionalDoc.data().name,
+                                professionalDoc.id
+                            ));
+                        });
+                        professionalContainer.classList.remove("hidden");
+                    }
 
                 } catch (e) {
-                    // ESTA PARTE É A MAIS IMPORTANTE:
-                    console.error("ERRO DETALHADO DO FIREBASE:", e);
-                    alert("Erro técnico: " + e.message);
-
-                    if (e.message.includes("index")) {
-                        console.error("Você precisa criar um índice. Procure o link azul acima no console!");
-                    }
+                    console.error("Erro ao carregar o agendamento:", e);
+                    document.getElementById("form-container").classList.add("hidden");
+                    const error = document.createElement("p");
+                    error.className = "text-center text-red-400";
+                    error.textContent = e.message || "Não foi possível carregar este agendamento.";
+                    document.querySelector("header").appendChild(error);
                 }
             }
 
-            inicializarPagina();
+            if (BARBER_ID) inicializarPagina();
 
             const btnConfirmar = document.getElementById("btn-confirmar");
             if (btnConfirmar) {
                 btnConfirmar.onclick = async () => {
-                    const nome = document.getElementById("cliente-nome").value;
+                    const nome = document.getElementById("cliente-nome").value.trim();
                     const fone = document.getElementById("cliente-fone").value;
-                    const data = document.getElementById("cliente-data").value;
-                    const hora = document.getElementById("cliente-hora").value;
-                    const select = document.getElementById("cliente-servico");
+                    const date = document.getElementById("cliente-data").value;
+                    const time = document.getElementById("cliente-hora").value;
+                    const serviceId = document.getElementById("cliente-servico").value;
+                    const professionalId = document.getElementById("cliente-profissional").value;
 
-                    if (!nome || !fone || !data || !hora || !select.value) {
+                    if (!nome || !fone || !date || !time || !serviceId) {
                         return alert("Por favor, preencha todos os campos!");
                     }
 
@@ -198,37 +254,29 @@
                     btnConfirmar.innerText = "AGENDANDO...";
 
                     try {
-                        // SALVAMENTO 1: AGENDAMENTO
-                        await addDoc(collection(db, "agendamentos"), {
-                            cliente: nome,
-                            fone: fone,
-                            data: data,
-                            hora: hora,
-                            servico: select.options[select.selectedIndex].getAttribute('data-nome'),
-                            preco: parseFloat(select.value),
-                            status: "pendente",
-                            externo: true,
-                            userId: BARBER_ID,
-                            criado: serverTimestamp()
+                        const result = await criarAgendamentoPublico({
+                            barberId: BARBER_ID,
+                            serviceId,
+                            customerName: nome,
+                            phone: fone,
+                            date,
+                            time,
+                            utcOffsetMinutes: new Date().getTimezoneOffset(),
+                            professionalId: professionalId || "owner"
                         });
-
-                        // SALVAMENTO 2: CLIENTE NA BASE DO BARBEIRO
-                        await addDoc(collection(db, "clientes"), {
-                            nome: nome,
-                            fone: fone,
-                            userId: BARBER_ID,
-                            origem: "Link Externo",
-                            dataCadastro: serverTimestamp(),
-                            statusAssinatura: "indefinido"
-                        });
-
-                        // MOSTRAR SUCESSO
+                        const confirmed = result.data.status === "confirmado";
+                        document.getElementById("feedback-titulo").textContent = confirmed
+                            ? "Agendamento confirmado!"
+                            : "Agendamento recebido";
+                        document.getElementById("feedback-mensagem").textContent = confirmed
+                            ? "Seu horário foi confirmado automaticamente pelo estabelecimento."
+                            : "O estabelecimento receberá sua solicitação e confirmará o horário.";
                         document.getElementById("form-container").classList.add("hidden");
                         document.getElementById("feedback-sucesso").classList.remove("hidden");
 
                     } catch (e) {
                         console.error("Erro ao processar:", e);
-                        alert("Erro ao agendar. Tente novamente.");
+                        alert(e.message || "Erro ao agendar. Tente novamente.");
                         btnConfirmar.disabled = false;
                         btnConfirmar.innerText = "Confirmar Agendamento";
                     }

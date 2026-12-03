@@ -80,6 +80,10 @@
                 <p class="text-xs font-bold uppercase tracking-widest">Sincronizando contatos...</p>
             </div>
         </div>
+        <section id="clientes-bloqueados-section" class="hidden mt-12">
+            <h2 class="text-sm font-black text-amber-400 uppercase tracking-widest mb-4">Clientes bloqueados</h2>
+            <div id="lista-clientes-bloqueados" class="space-y-3"></div>
+        </section>
     </main>
 
     <nav class="fixed bottom-6 left-1/2 -translate-x-1/2 w-[90%] max-w-md bg-card/80 backdrop-blur-xl border border-white/5 p-2 rounded-[2.5rem] flex justify-between items-center shadow-2xl z-50">
@@ -160,7 +164,8 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, collection, addDoc, serverTimestamp, onSnapshot, query, where, orderBy, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, addDoc, serverTimestamp, onSnapshot, query, where, orderBy, deleteDoc, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCppcnfUc5N4xuWq0UUmg6_idNLY8vRQdw",
@@ -174,6 +179,19 @@
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
+        const functions = getFunctions(app, "us-central1");
+        const listarClientesBloqueados = httpsCallable(functions, "listarClientesBloqueados");
+        const definirBloqueioCliente = httpsCallable(functions, "definirBloqueioCliente");
+
+        function escapeHtml(value) {
+            return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                "\"": "&quot;",
+                "'": "&#39;"
+            })[character]);
+        }
 
         // --- UI CONTROLS ---
         window.openModal = (id) => document.getElementById(id).classList.remove('hidden');
@@ -188,16 +206,20 @@
 
         // --- REALTIME LIST ---
         function listarClientes(uid) {
-            const q = query(collection(db, "clientes"), where("barbeiroId", "==", uid), orderBy("criadoEm", "desc"));
-
-            onSnapshot(q, (snapshot) => {
+            const clientesNovos = new Map();
+            const clientesLegados = new Map();
+            const renderizarClientes = () => {
+                const snapshot = new Map([...clientesLegados, ...clientesNovos]);
                 let html = "";
-                if (snapshot.empty) {
+                if (!snapshot.size) {
                     html = `<div class="col-span-full text-center py-20 bg-card rounded-[2.5rem] border border-dashed border-border"><p class="text-xs text-neutral-600 uppercase font-black tracking-widest">Nenhum cliente na base</p></div>`;
                 } else {
-                    snapshot.forEach((d) => {
-                        const c = d.data();
-                        const iniciais = c.nome.split(' ').map(n => n[0]).join('').toUpperCase().slice(0,2);
+                    snapshot.forEach((c, id) => {
+                        const name = c.nome || "Cliente";
+                        const phone = c.whatsapp || c.fone || "";
+                        const safeName = escapeHtml(name);
+                        const safePhone = escapeHtml(phone);
+                        const iniciais = safeName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0,2);
                         html += `
                         <div class="bg-card p-6 rounded-[2.5rem] border border-border hover:border-cyan-400/30 transition-all group relative overflow-hidden">
                             <div class="flex justify-between items-start mb-6">
@@ -206,23 +228,80 @@
                                         ${iniciais}
                                     </div>
                                     <div>
-                                        <h3 class="font-black text-white text-sm tracking-tight">${c.nome}</h3>
-                                        <p class="text-[10px] text-neutral-500 font-medium">${c.whatsapp}</p>
+                                        <h3 class="font-black text-white text-sm tracking-tight">${safeName}</h3>
+                                        <p class="text-[10px] text-neutral-500 font-medium">${safePhone}</p>
                                     </div>
                                 </div>
-                                <button onclick="removerCliente('${d.id}')" class="p-2 text-neutral-700 hover:text-red-500 transition">
+                                <button onclick="removerCliente('${id}')" class="p-2 text-neutral-700 hover:text-red-500 transition">
                                     <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                                 </button>
                             </div>
                             <div class="flex gap-2">
-                                <a href="https://wa.me/55${c.whatsapp.replace(/\D/g,'')}" target="_blank" class="flex-1 bg-cyan-500/10 hover:bg-cyan-500 text-cyan-400 hover:text-black py-3 rounded-xl text-[9px] font-black text-center uppercase tracking-tighter transition">WhatsApp</a>
+                                <a href="https://wa.me/55${phone.replace(/\D/g,'')}" target="_blank" rel="noopener noreferrer" class="flex-1 bg-cyan-500/10 hover:bg-cyan-500 text-cyan-400 hover:text-black py-3 rounded-xl text-[9px] font-black text-center uppercase tracking-tighter transition">WhatsApp</a>
                                 <button class="bg-white/5 hover:bg-white/10 text-neutral-500 py-3 px-4 rounded-xl text-[9px] font-black uppercase transition">Perfil</button>
                             </div>
                         </div>`;
                     });
                 }
                 document.getElementById("lista-clientes").innerHTML = html;
-            });
+            };
+
+            onSnapshot(query(collection(db, "clientes"), where("userId", "==", uid)), (snapshot) => {
+                clientesNovos.clear();
+                snapshot.forEach((d) => clientesNovos.set(d.id, d.data()));
+                renderizarClientes();
+            }, (error) => console.error("Erro ao carregar clientes:", error));
+
+            onSnapshot(query(collection(db, "clientes"), where("barbeiroId", "==", uid)), (snapshot) => {
+                clientesLegados.clear();
+                snapshot.forEach((d) => clientesLegados.set(d.id, d.data()));
+                renderizarClientes();
+            }, (error) => console.error("Erro ao carregar clientes antigos:", error));
+        }
+
+        async function carregarBloqueados() {
+            const section = document.getElementById("clientes-bloqueados-section");
+            try {
+                const result = await listarClientesBloqueados();
+                const customers = result.data.customers || [];
+                section.classList.toggle("hidden", customers.length === 0);
+                document.getElementById("lista-clientes-bloqueados").innerHTML = "";
+                customers.forEach((customer) => {
+                    const row = document.createElement("div");
+                    row.className = "flex items-center justify-between bg-card border border-border rounded-2xl p-4";
+                    const info = document.createElement("div");
+                    const name = document.createElement("p");
+                    name.className = "text-sm font-bold text-white";
+                    name.textContent = customer.name;
+                    const phone = document.createElement("p");
+                    phone.className = "text-xs text-neutral-500 mt-1";
+                    phone.textContent = customer.phone;
+                    info.append(name, phone);
+                    const unblock = document.createElement("button");
+                    unblock.type = "button";
+                    unblock.className = "text-xs text-cyan-400 font-bold uppercase";
+                    unblock.textContent = "Desbloquear";
+                    unblock.addEventListener("click", async () => {
+                        try {
+                            await definirBloqueioCliente({
+                                phone: customer.phone,
+                                customerName: customer.name,
+                                blocked: false
+                            });
+                            await carregarBloqueados();
+                        } catch (error) {
+                            alert(error.message || "Não foi possível desbloquear o cliente.");
+                        }
+                    });
+                    row.append(info, unblock);
+                    document.getElementById("lista-clientes-bloqueados").appendChild(row);
+                });
+            } catch (error) {
+                if (error.code !== "functions/failed-precondition") {
+                    console.error("Erro ao carregar clientes bloqueados:", error);
+                }
+                section.classList.add("hidden");
+            }
         }
 
         // --- SAVE ---
@@ -237,7 +316,7 @@
 
             try {
                 await addDoc(collection(db, "clientes"), {
-                    nome, whatsapp: foneRaw, barbeiroId: auth.currentUser.uid, criadoEm: serverTimestamp()
+                    nome, whatsapp: foneRaw, userId: auth.currentUser.uid, barbeiroId: auth.currentUser.uid, criadoEm: serverTimestamp()
                 });
                 document.getElementById("c-nome").value = "";
                 foneInput.value = "";
@@ -249,7 +328,14 @@
         window.removerCliente = async (id) => { if(confirm("Apagar cliente?")) await deleteDoc(doc(db, "clientes", id)); };
 
         onAuthStateChanged(auth, (user) => {
-            if (user) listarClientes(user.uid);
+            if (user) {
+                listarClientes(user.uid);
+                getDoc(doc(db, "perfis", user.uid)).then((profile) => {
+                    if (profile.exists() && profile.data().planoId === "equipe") {
+                        carregarBloqueados();
+                    }
+                }).catch((error) => console.error("Erro ao carregar plano:", error));
+            }
             else window.location.href = "login.html";
         });
     </script>

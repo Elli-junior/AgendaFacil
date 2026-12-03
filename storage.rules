@@ -6,13 +6,23 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    function activeTeamPlan(userId) {
+      let profile = firestore.get(/databases/(default)/documents/perfis/$(userId)).data;
+      return profile.expiraEm is timestamp
+        && profile.expiraEm > request.time
+        && profile.statusPagamento == "ativo"
+        && profile.statusAssinatura == "ativa"
+        && profile.planoId == "equipe";
+    }
+
     // Fotos de perfil e capas
     match /users/{userId}/{allPaths=**} {
       allow read: if true;
       allow write: if isAuth() 
                    && request.auth.uid == userId
                    && request.resource.size < 8 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
+                   && request.resource.contentType.matches('image/.*')
+                   && (allPaths != "logo.jpg" || activeTeamPlan(userId));
     }
 
     // Bloqueia o resto

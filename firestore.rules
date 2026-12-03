@@ -22,12 +22,37 @@ service cloud.firestore {
         "metodoPagamento",
         "planoAtivo",
         "planoNome",
-        "planoId"
+        "planoId",
+        "agendamentosTeste",
+        "profissionaisAtivos"
       ];
+    }
+
+    function activeSubscription() {
+      let profile = get(/databases/$(database)/documents/perfis/$(request.auth.uid)).data;
+      return profile.expiraEm is timestamp
+        && profile.expiraEm > request.time
+        && (
+          profile.statusPagamento == "teste"
+          || (
+            profile.statusPagamento == "ativo"
+            && (!("statusAssinatura" in profile) || profile.statusAssinatura == "ativa")
+          )
+        );
+    }
+
+    function teamSubscription() {
+      let profile = get(/databases/$(database)/documents/perfis/$(request.auth.uid)).data;
+      return activeSubscription() && profile.planoId == "equipe";
     }
 
     function hasNoBillingFieldChanges(existingData, updatedData) {
       return !updatedData.diff(existingData).affectedKeys().hasAny(billingFields());
+    }
+
+    function hasTeamBrandingAccess(existingData, updatedData) {
+      return !updatedData.diff(existingData).affectedKeys().hasAny(["logoUrl", "corTema"])
+        || teamSubscription();
     }
 
     // PERFIS - leitura pública (vitrine e agendar precisam)
@@ -35,7 +60,8 @@ service cloud.firestore {
       allow read: if true; // público
       allow create: if false;
       allow update: if isOwner(userId)
-        && hasNoBillingFieldChanges(resource.data, request.resource.data);
+        && hasNoBillingFieldChanges(resource.data, request.resource.data)
+        && hasTeamBrandingAccess(resource.data, request.resource.data);
       allow delete: if false;
     }
 
@@ -43,28 +69,50 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /horariosOcupados/{slotId} {
+      allow read, write: if false;
+    }
+
+    match /clientesBloqueados/{customerId} {
+      allow read, write: if false;
+    }
+
+    match /profissionais/{professionalId} {
+      allow read: if resource.data.active == true
+        || (isAuth() && resource.data.ownerUid == request.auth.uid);
+      allow write: if false;
+    }
+
     // SERVIÇOS - leitura pública
     match /servicos/{servicoId} {
       allow read: if true; // público
-      allow create: if isAuth() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAuth() && resource.data.userId == request.auth.uid;
+      allow create: if isAuth() && activeSubscription()
+        && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuth() && activeSubscription()
+        && resource.data.userId == request.auth.uid;
     }
 
     // AGENDAMENTOS
     match /agendamentos/{agendamentoId} {
       // Dono lê e gerencia
       allow read: if isAuth() && resource.data.userId == request.auth.uid;
-      // Qualquer um pode criar (link público de agendamento)
-      allow create: if true;
-      allow update, delete: if isAuth() && resource.data.userId == request.auth.uid;
+      allow create: if false;
+      allow update: if isAuth()
+        && activeSubscription()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"])
+        && request.resource.data.status in ["pendente", "confirmado", "concluido"];
+      allow delete: if false;
     }
 
     // CLIENTES
     match /clientes/{clienteId} {
-      allow read: if isAuth() && resource.data.userId == request.auth.uid;
-      // Qualquer um pode criar (quando agenda pelo link)
-      allow create: if true;
-      allow update, delete: if isAuth() && resource.data.userId == request.auth.uid;
+      allow read: if isAuth()
+        && (resource.data.userId == request.auth.uid || resource.data.barbeiroId == request.auth.uid);
+      allow create: if isAuth() && activeSubscription()
+        && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuth() && activeSubscription()
+        && (resource.data.userId == request.auth.uid || resource.data.barbeiroId == request.auth.uid);
     }
 
     match /{document=**} {

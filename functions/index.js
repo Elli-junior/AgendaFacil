@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setGlobalOptions } from "firebase-functions";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
@@ -24,6 +24,40 @@ const plans = {
   equipe: { name: "Plano Equipe", amount: 49.9 }
 };
 
+function getSubscription(profile) {
+  const expiration = profile.expiraEm;
+  const expiresAt = expiration && typeof expiration.toDate === "function"
+    ? expiration.toDate()
+    : expiration instanceof Date ? expiration : null;
+  const valid = expiresAt instanceof Date && expiresAt > new Date();
+  const isPaid = profile.statusPagamento === "ativo"
+    && (profile.statusAssinatura === "ativa" || !profile.statusAssinatura);
+  const isTrial = profile.statusPagamento === "teste";
+  const planId = isPaid && profile.planoId !== "equipe" ? "pro" : profile.planoId;
+
+  return {
+    valid: valid && (isPaid || isTrial),
+    isTrial,
+    isPaid,
+    planId
+  };
+}
+
+function normalizedPhone(phone) {
+  return typeof phone === "string" ? phone.replace(/\D/g, "") : "";
+}
+
+function privateCustomerId(ownerUid, phone) {
+  return createHash("sha256").update(`${ownerUid}:${phone}`).digest("hex");
+}
+
+function assertTeamPlan(profile) {
+  const subscription = getSubscription(profile);
+  if (!subscription.valid || subscription.planId !== "equipe") {
+    throw new HttpsError("failed-precondition", "Este recurso exige o Plano Equipe ativo.");
+  }
+}
+
 async function ensureProfile(user, requestedBusinessName) {
   const profileRef = db.collection("perfis").doc(user.uid);
   return db.runTransaction(async (transaction) => {
@@ -46,6 +80,8 @@ async function ensureProfile(user, requestedBusinessName) {
       planoNome: "Teste Grátis",
       planoId: "teste",
       valorPago: 0,
+      agendamentosTeste: 0,
+      profissionaisAtivos: 0,
       expiraEm: expiresAt,
       criadoEm: FieldValue.serverTimestamp()
     });
@@ -61,6 +97,387 @@ export const inicializarPerfil = onCall(async (request) => {
   const user = await getAuth().getUser(request.auth.uid);
   const created = await ensureProfile(user, request.data?.nomeBarbearia);
   return { created };
+});
+
+export const criarAgendamentoPublico = onCall(async (request) => {
+  const ownerUid = request.data?.barberId;
+  const serviceId = request.data?.serviceId;
+  const customerName = typeof request.data?.customerName === "string"
+    ? request.data.customerName.trim()
+    : "";
+  const phone = normalizedPhone(request.data?.phone);
+  const date = request.data?.date;
+  const time = request.data?.time;
+  const utcOffsetMinutes = request.data?.utcOffsetMinutes;
+  const professionalId = request.data?.professionalId || "owner";
+
+  if (
+    typeof ownerUid !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(ownerUid) ||
+    typeof serviceId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,1500}$/.test(serviceId) ||
+    customerName.length < 3 ||
+    customerName.length > 100 ||
+    phone.length < 10 ||
+    phone.length > 13 ||
+    typeof date !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    typeof time !== "string" ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ||
+    !Number.isInteger(utcOffsetMinutes) ||
+    utcOffsetMinutes < -840 ||
+    utcOffsetMinutes > 840 ||
+    typeof professionalId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,1500}$/.test(professionalId)
+  ) {
+    throw new HttpsError("invalid-argument", "Confira os dados do agendamento.");
+  }
+
+  const [year, month, day] = date.split("-").map(Number);
+  const [hour, minute] = time.split(":").map(Number);
+  const appointmentDate = new Date(Date.UTC(year, month - 1, day, hour, minute)
+    + utcOffsetMinutes * 60 * 1000);
+  const dateStart = new Date(`${date}T00:00:00Z`);
+  if (
+    Number.isNaN(dateStart.getTime()) ||
+    dateStart.toISOString().slice(0, 10) !== date ||
+    Number.isNaN(appointmentDate.getTime()) ||
+    appointmentDate <= new Date() ||
+    appointmentDate > new Date(Date.now() + 366 * 24 * 60 * 60 * 1000)
+  ) {
+    throw new HttpsError("invalid-argument", "Escolha uma data futura dentro do próximo ano.");
+  }
+
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const serviceRef = db.collection("servicos").doc(serviceId);
+  const professionalRef = professionalId === "owner"
+    ? null
+    : db.collection("profissionais").doc(professionalId);
+  const blockRef = db.collection("clientesBloqueados")
+    .doc(privateCustomerId(ownerUid, phone));
+  const customerRef = db.collection("clientes")
+    .doc(privateCustomerId(ownerUid, phone));
+  const appointmentRef = db.collection("agendamentos").doc();
+  const slotRef = db.collection("horariosOcupados")
+    .doc(createHash("sha256").update(`${ownerUid}:${date}:${time}:${professionalId}`).digest("hex"));
+
+  const appointmentStatus = await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    const serviceSnap = await transaction.get(serviceRef);
+    const blockSnap = await transaction.get(blockRef);
+    const slotSnap = await transaction.get(slotRef);
+    const professionalSnap = professionalRef
+      ? await transaction.get(professionalRef)
+      : null;
+
+    if (!profileSnap.exists || !serviceSnap.exists) {
+      throw new HttpsError("not-found", "Negócio ou serviço não encontrado.");
+    }
+
+    const profile = profileSnap.data();
+    const subscription = getSubscription(profile);
+    if (!subscription.valid) {
+      throw new HttpsError("failed-precondition", "O período ou plano deste negócio expirou.");
+    }
+    if (serviceSnap.data().userId !== ownerUid) {
+      throw new HttpsError("not-found", "Serviço não encontrado para este negócio.");
+    }
+    if (subscription.planId !== "equipe" && professionalId !== "owner") {
+      throw new HttpsError("failed-precondition", "Seleção de profissionais exige o Plano Equipe.");
+    }
+    if (professionalId !== "owner" && (
+      !professionalSnap?.exists ||
+      professionalSnap.data().ownerUid !== ownerUid ||
+      professionalSnap.data().active !== true
+    )) {
+      throw new HttpsError("not-found", "Profissional não encontrado.");
+    }
+    if (subscription.planId === "equipe" && blockSnap.exists) {
+      throw new HttpsError("failed-precondition", "Este telefone não pode fazer novos agendamentos.");
+    }
+    if (slotSnap.exists) {
+      throw new HttpsError("already-exists", "Este horário acabou de ser reservado. Escolha outro.");
+    }
+
+    let trialBookings = Number(profile.agendamentosTeste);
+    if (subscription.isTrial) {
+      if (!Number.isInteger(trialBookings) || trialBookings < 0) {
+        const existingBookings = await transaction.get(
+          db.collection("agendamentos").where("userId", "==", ownerUid)
+        );
+        trialBookings = existingBookings.size;
+      }
+      if (trialBookings >= 15) {
+        throw new HttpsError("resource-exhausted", "O teste grátis inclui até 15 agendamentos.");
+      }
+    }
+
+    const appointmentStatus = subscription.isPaid ? "confirmado" : "pendente";
+    const professionalName = professionalSnap
+      ? professionalSnap.data().name
+      : profile.nomeBarbearia || "Profissional";
+    transaction.create(appointmentRef, {
+      cliente: customerName,
+      fone: phone,
+      data: date,
+      hora: time,
+      utcOffsetMinutes,
+      servico: serviceSnap.data().nome,
+      preco: Number(serviceSnap.data().preco) || 0,
+      status: appointmentStatus,
+      externo: true,
+      userId: ownerUid,
+      profissionalId: professionalId,
+      profissionalNome: professionalName,
+      criado: FieldValue.serverTimestamp()
+    });
+    transaction.create(slotRef, {
+      appointmentId: appointmentRef.id,
+      ownerUid,
+      date,
+      time,
+      professionalId
+    });
+    transaction.set(customerRef, {
+      nome: customerName,
+      fone: phone,
+      userId: ownerUid,
+      origem: "Link Externo",
+      dataCadastro: FieldValue.serverTimestamp()
+    }, { merge: true });
+
+    if (subscription.isTrial) {
+      transaction.update(profileRef, { agendamentosTeste: trialBookings + 1 });
+    }
+    return appointmentStatus;
+  });
+
+  return { appointmentId: appointmentRef.id, status: appointmentStatus };
+});
+
+export const adicionarProfissional = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Usuário não logado.");
+  }
+
+  const name = typeof request.data?.name === "string" ? request.data.name.trim() : "";
+  if (name.length < 2 || name.length > 80) {
+    throw new HttpsError("invalid-argument", "Informe um nome de 2 a 80 caracteres.");
+  }
+
+  const ownerUid = request.auth.uid;
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const professionalRef = db.collection("profissionais").doc();
+  await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    if (!profileSnap.exists) {
+      throw new HttpsError("not-found", "Perfil não encontrado.");
+    }
+    assertTeamPlan(profileSnap.data());
+
+    let activeCount = Number(profileSnap.data().profissionaisAtivos);
+    if (!Number.isInteger(activeCount) || activeCount < 0) {
+      const currentProfessionals = await transaction.get(
+        db.collection("profissionais")
+          .where("ownerUid", "==", ownerUid)
+          .where("active", "==", true)
+      );
+      activeCount = currentProfessionals.size;
+    }
+    if (activeCount >= 4) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "O Plano Equipe permite até 5 profissionais no total, incluindo você."
+      );
+    }
+
+    transaction.create(professionalRef, {
+      ownerUid,
+      name,
+      active: true,
+      createdAt: FieldValue.serverTimestamp()
+    });
+    transaction.update(profileRef, { profissionaisAtivos: activeCount + 1 });
+  });
+
+  return { id: professionalRef.id };
+});
+
+export const removerProfissional = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Usuário não logado.");
+  }
+  const professionalId = request.data?.professionalId;
+  if (typeof professionalId !== "string" || !/^[A-Za-z0-9_-]{1,1500}$/.test(professionalId)) {
+    throw new HttpsError("invalid-argument", "Profissional inválido.");
+  }
+
+  const ownerUid = request.auth.uid;
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const professionalRef = db.collection("profissionais").doc(professionalId);
+  await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    const professionalSnap = await transaction.get(professionalRef);
+    if (!profileSnap.exists || !professionalSnap.exists || professionalSnap.data().ownerUid !== ownerUid) {
+      throw new HttpsError("not-found", "Profissional não encontrado.");
+    }
+    assertTeamPlan(profileSnap.data());
+    if (professionalSnap.data().active !== true) return;
+
+    const currentCount = Number(profileSnap.data().profissionaisAtivos);
+    transaction.update(professionalRef, { active: false });
+    transaction.update(profileRef, {
+      profissionaisAtivos: Number.isInteger(currentCount) && currentCount > 0
+        ? currentCount - 1
+        : 0
+    });
+  });
+
+  return { success: true };
+});
+
+export const marcarNaoCompareceu = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Usuário não logado.");
+  }
+  const appointmentId = request.data?.appointmentId;
+  if (typeof appointmentId !== "string" || !/^[A-Za-z0-9_-]{1,1500}$/.test(appointmentId)) {
+    throw new HttpsError("invalid-argument", "Agendamento inválido.");
+  }
+
+  const ownerUid = request.auth.uid;
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const appointmentRef = db.collection("agendamentos").doc(appointmentId);
+  await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    const appointmentSnap = await transaction.get(appointmentRef);
+    if (!profileSnap.exists || !appointmentSnap.exists || appointmentSnap.data().userId !== ownerUid) {
+      throw new HttpsError("not-found", "Agendamento não encontrado.");
+    }
+    assertTeamPlan(profileSnap.data());
+
+    const appointment = appointmentSnap.data();
+    const [year, month, day] = String(appointment.data || "").split("-").map(Number);
+    const [hour, minute] = String(appointment.hora || "").split(":").map(Number);
+    const appointmentDate = new Date(Date.UTC(year, month - 1, day, hour, minute)
+      + (Number(appointment.utcOffsetMinutes) || 0) * 60 * 1000);
+    if (
+      !Number.isFinite(appointmentDate.getTime()) ||
+      appointmentDate > new Date() ||
+      !["pendente", "confirmado"].includes(appointment.status)
+    ) {
+      throw new HttpsError("failed-precondition", "Só é possível marcar uma falta após o horário do atendimento.");
+    }
+
+    const phone = normalizedPhone(appointment.fone);
+    if (phone.length < 10) {
+      throw new HttpsError("failed-precondition", "O agendamento não tem um telefone válido para bloquear.");
+    }
+    transaction.update(appointmentRef, { status: "nao_compareceu" });
+    transaction.set(
+      db.collection("clientesBloqueados").doc(privateCustomerId(ownerUid, phone)),
+      {
+        ownerUid,
+        phone,
+        customerName: appointment.cliente || "",
+        blockedAt: FieldValue.serverTimestamp()
+      }
+    );
+  });
+
+  return { success: true };
+});
+
+export const removerAgendamento = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Usuário não logado.");
+  }
+  const appointmentId = request.data?.appointmentId;
+  if (typeof appointmentId !== "string" || !/^[A-Za-z0-9_-]{1,1500}$/.test(appointmentId)) {
+    throw new HttpsError("invalid-argument", "Agendamento inválido.");
+  }
+
+  const ownerUid = request.auth.uid;
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const appointmentRef = db.collection("agendamentos").doc(appointmentId);
+  await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    const appointmentSnap = await transaction.get(appointmentRef);
+    if (!profileSnap.exists || !appointmentSnap.exists || appointmentSnap.data().userId !== ownerUid) {
+      throw new HttpsError("not-found", "Agendamento não encontrado.");
+    }
+    if (!getSubscription(profileSnap.data()).valid) {
+      throw new HttpsError("failed-precondition", "O plano deste negócio expirou.");
+    }
+
+    const appointment = appointmentSnap.data();
+    const professionalId = appointment.profissionalId || "owner";
+    const slotId = createHash("sha256")
+      .update(`${ownerUid}:${appointment.data}:${appointment.hora}:${professionalId}`)
+      .digest("hex");
+    transaction.delete(appointmentRef);
+    transaction.delete(db.collection("horariosOcupados").doc(slotId));
+  });
+  return { success: true };
+});
+
+export const definirBloqueioCliente = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Usuário não logado.");
+  }
+  const phone = normalizedPhone(request.data?.phone);
+  const customerName = typeof request.data?.customerName === "string"
+    ? request.data.customerName.trim().slice(0, 100)
+    : "";
+  const blocked = request.data?.blocked;
+  if (phone.length < 10 || phone.length > 13 || typeof blocked !== "boolean") {
+    throw new HttpsError("invalid-argument", "Dados do cliente inválidos.");
+  }
+
+  const ownerUid = request.auth.uid;
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const blockRef = db.collection("clientesBloqueados")
+    .doc(privateCustomerId(ownerUid, phone));
+  await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    if (!profileSnap.exists) {
+      throw new HttpsError("not-found", "Perfil não encontrado.");
+    }
+    assertTeamPlan(profileSnap.data());
+    if (blocked) {
+      transaction.set(blockRef, {
+        ownerUid,
+        phone,
+        customerName,
+        blockedAt: FieldValue.serverTimestamp()
+      });
+    } else {
+      transaction.delete(blockRef);
+    }
+  });
+
+  return { success: true };
+});
+
+export const listarClientesBloqueados = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Usuário não logado.");
+  }
+  const profile = await db.collection("perfis").doc(request.auth.uid).get();
+  if (!profile.exists) {
+    throw new HttpsError("not-found", "Perfil não encontrado.");
+  }
+  assertTeamPlan(profile.data());
+
+  const blockedCustomers = await db.collection("clientesBloqueados")
+    .where("ownerUid", "==", request.auth.uid)
+    .get();
+  return {
+    customers: blockedCustomers.docs.map((customer) => ({
+      name: customer.data().customerName || "Cliente",
+      phone: customer.data().phone
+    }))
+  };
 });
 
 export const atualizarAssinaturaAdmin = onCall(async (request) => {

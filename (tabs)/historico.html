@@ -56,6 +56,26 @@
             <h3 class="relative z-10 text-5xl font-black text-white tracking-tighter italic" id="faturamento-total">R$ 0,00</h3>
         </div>
 
+        <section id="financeiro-equipe" class="hidden mb-8 p-6 rounded-[2rem] bg-card border border-border">
+            <h2 class="text-sm font-black text-white uppercase tracking-widest">Relatório por profissional</h2>
+            <p class="text-xs text-neutral-500 mt-2">Filtre o período e compare o faturamento da equipe.</p>
+            <div class="grid grid-cols-2 gap-3 mt-4">
+                <label class="text-[9px] text-neutral-500 uppercase font-bold">
+                    De
+                    <input id="filtro-inicio" type="date" class="w-full mt-1 bg-black border border-white/10 rounded-xl p-3 text-xs">
+                </label>
+                <label class="text-[9px] text-neutral-500 uppercase font-bold">
+                    Até
+                    <input id="filtro-fim" type="date" class="w-full mt-1 bg-black border border-white/10 rounded-xl p-3 text-xs">
+                </label>
+            </div>
+            <button id="aplicar-filtro-financeiro" type="button"
+                class="w-full mt-3 bg-cyan-500 text-black py-3 rounded-xl font-black text-[10px] uppercase">
+                Aplicar período
+            </button>
+            <div id="faturamento-profissionais" class="mt-4 space-y-2"></div>
+        </section>
+
         <div class="grid grid-cols-1 gap-6 mb-10">
             <div class="bg-card p-6 rounded-[2.5rem] border border-border shadow-xl">
                 <p class="text-[10px] text-neutral-500 font-black uppercase mb-6 tracking-widest text-center">Últimos 7 dias (R$)</p>
@@ -130,7 +150,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, collection, query, where, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, query, where, onSnapshot, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCppcnfUc5N4xuWq0UUmg6_idNLY8vRQdw",
@@ -146,35 +166,101 @@
         const db = getFirestore(app);
 
         let chartSemana, chartMes;
+        let registrosHistorico = [];
+        let planoEquipe = false;
 
-        onAuthStateChanged(auth, (user) => {
-            if (user) iniciarEscutaHistorico(user.uid);
-            else window.location.href = "login.html";
+        function escapeHtml(value) {
+            return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                "\"": "&quot;",
+                "'": "&#39;"
+            })[character]);
+        }
+
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = "../login.html";
+                return;
+            }
+            try {
+                const profileSnap = await getDoc(doc(db, "perfis", user.uid));
+                const profile = profileSnap.exists() ? profileSnap.data() : {};
+                const expiration = profile.expiraEm && typeof profile.expiraEm.toDate === "function"
+                    ? profile.expiraEm.toDate()
+                    : null;
+                const assinaturaAtiva = profile.statusPagamento === "ativo"
+                    && (profile.statusAssinatura === "ativa" || !profile.statusAssinatura)
+                    && expiration instanceof Date
+                    && expiration > new Date();
+                if (!assinaturaAtiva) {
+                    window.location.href = "../contratacaoAssinatura.html?status=relatorios";
+                    return;
+                }
+                planoEquipe = profile.planoId === "equipe"
+                    && assinaturaAtiva;
+                document.getElementById("financeiro-equipe").classList.toggle("hidden", !planoEquipe);
+                const today = new Date();
+                const monthStart = new Date(today);
+                monthStart.setDate(today.getDate() - 29);
+                const localDate = (date) => {
+                    const year = date.getFullYear();
+                    const month = String(date.getMonth() + 1).padStart(2, "0");
+                    const day = String(date.getDate()).padStart(2, "0");
+                    return `${year}-${month}-${day}`;
+                };
+                document.getElementById("filtro-inicio").value = localDate(monthStart);
+                document.getElementById("filtro-fim").value = localDate(today);
+                iniciarEscutaHistorico(user.uid);
+            } catch (error) {
+                console.error("Erro ao consultar o plano:", error);
+                document.getElementById("lista-historico").textContent =
+                    "Não foi possível carregar o relatório. Atualize a página.";
+            }
         });
+
+        document.getElementById("aplicar-filtro-financeiro").addEventListener("click", renderizarHistorico);
 
         function iniciarEscutaHistorico(uid) {
             const q = query(collection(db, "agendamentos"), where("userId", "==", uid), where("status", "==", "concluido"));
             onSnapshot(q, (snap) => {
+                registrosHistorico = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+                    .sort((a, b) => `${b.data} ${b.hora}`.localeCompare(`${a.data} ${a.hora}`));
+                renderizarHistorico();
+            }, (error) => {
+                console.error("Erro ao carregar histórico:", error);
+                document.getElementById("lista-historico").textContent =
+                    "Não foi possível carregar o histórico.";
+            });
+        }
+
+        function renderizarHistorico() {
+                const startDate = planoEquipe ? document.getElementById("filtro-inicio").value : "";
+                const endDate = planoEquipe ? document.getElementById("filtro-fim").value : "";
+                const docs = registrosHistorico.filter((item) =>
+                    (!startDate || item.data >= startDate) && (!endDate || item.data <= endDate)
+                );
                 let totalSoma = 0;
                 let htmlAcumulado = "";
                 const vendasPorDia = {};
-
-                const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-                    .sort((a, b) => `${b.data} ${b.hora}`.localeCompare(`${a.data} ${a.hora}`));
+                const vendasPorProfissional = {};
 
                 docs.forEach(item => {
                     const preco = parseFloat(item.preco) || 0;
                     totalSoma += preco;
                     vendasPorDia[item.data] = (vendasPorDia[item.data] || 0) + preco;
+                    const professional = item.profissionalNome || "Titular";
+                    vendasPorProfissional[professional] = (vendasPorProfissional[professional] || 0) + preco;
                     
-                    const dataBr = item.data.split('-').reverse().slice(0, 2).join('/');
+                    const dataBr = String(item.data || "").split('-').reverse().slice(0, 2).join('/');
                     htmlAcumulado += `
                     <div class="bg-card p-6 rounded-[2rem] border border-border flex justify-between items-center shadow-lg transition-transform active:scale-95">
                         <div class="flex items-center gap-4">
-                            <div class="w-12 h-12 rounded-2xl bg-dark border border-white/5 flex items-center justify-center text-[10px] font-black text-cyan-400 shadow-inner">${dataBr}</div>
+                            <div class="w-12 h-12 rounded-2xl bg-dark border border-white/5 flex items-center justify-center text-[10px] font-black text-cyan-400 shadow-inner">${escapeHtml(dataBr)}</div>
                             <div>
-                                <p class="font-black text-sm text-white tracking-tighter">${item.cliente}</p>
-                                <p class="text-[9px] text-neutral-600 uppercase font-black tracking-widest mt-1">${item.servico} • ${item.hora}</p>
+                                <p class="font-black text-sm text-white tracking-tighter">${escapeHtml(item.cliente || "Cliente")}</p>
+                                <p class="text-[9px] text-neutral-600 uppercase font-black tracking-widest mt-1">${escapeHtml(item.servico || "Serviço")} • ${escapeHtml(item.hora || "")}</p>
                             </div>
                         </div>
                         <p class="text-cyan-400 font-black text-sm italic tracking-tighter">R$ ${preco.toFixed(2)}</p>
@@ -183,8 +269,19 @@
 
                 document.getElementById("lista-historico").innerHTML = htmlAcumulado || `<div class="py-20 text-center opacity-20 font-black uppercase text-[10px] tracking-[0.3em]">Nenhum registro encontrado</div>`;
                 document.getElementById("faturamento-total").innerText = `R$ ${totalSoma.toFixed(2)}`;
+                if (planoEquipe) {
+                    const rows = Object.entries(vendasPorProfissional)
+                        .sort(([, amountA], [, amountB]) => amountB - amountA)
+                        .map(([name, amount]) => `
+                            <div class="flex justify-between border-b border-white/5 py-2 text-xs">
+                                <span class="text-neutral-300">${escapeHtml(name)}</span>
+                                <strong class="text-cyan-400">R$ ${amount.toFixed(2).replace(".", ",")}</strong>
+                            </div>
+                        `).join("");
+                    document.getElementById("faturamento-profissionais").innerHTML =
+                        rows || '<p class="text-xs text-neutral-500">Sem atendimentos concluídos neste período.</p>';
+                }
                 renderizarGraficos(vendasPorDia);
-            });
         }
 
         function renderizarGraficos(dadosVendas) {

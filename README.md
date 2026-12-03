@@ -3,6 +3,9 @@
 ## Pagamentos e publicação
 
 - O Pix é criado exclusivamente pela Cloud Function `criarPixAssinatura`; os valores oficiais dos planos ficam no backend.
+- As regras dos planos são aplicadas no servidor: o teste grátis limita a 15 agendamentos e 7 dias; PRO confirma os agendamentos automaticamente; Equipe habilita até cinco profissionais no total, relatórios por profissional, bloqueio de clientes faltosos e identidade visual personalizada.
+- A vitrine mostra logo e cor personalizada somente enquanto o Plano Equipe estiver ativo. Reservas de horários e limites do teste são validados em transação no Firestore para impedir excesso simultâneo ou reserva duplicada.
+- O botão de suporte prioritário do Plano Equipe direciona para o WhatsApp oficial `5511930549420`.
 - Configure o segredo do Mercado Pago no projeto Firebase antes do deploy:
 
   ```sh

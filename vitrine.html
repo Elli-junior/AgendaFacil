@@ -23,7 +23,8 @@
     </script>
     <style>
         body { font-family: 'Inter', sans-serif; background: #0a0a0a; color: white; }
-        .gradient-btn { background: linear-gradient(135deg, #22d3ee, #0891b2); }
+        .gradient-btn { background: linear-gradient(135deg, var(--brand-color, #22d3ee), #0891b2); }
+        .brand-color { color: var(--brand-color, #22d3ee); }
     </style>
 </head>
 <body class="min-h-screen">
@@ -126,6 +127,14 @@
                 }
 
                 const perfil = perfilSnap.data();
+                const expiration = perfil.expiraEm && typeof perfil.expiraEm.toDate === "function"
+                    ? perfil.expiraEm.toDate()
+                    : null;
+                const teamBrandingActive = perfil.statusPagamento === "ativo"
+                    && perfil.statusAssinatura === "ativa"
+                    && perfil.planoId === "equipe"
+                    && expiration instanceof Date
+                    && expiration > new Date();
 
                 // Nome
                 document.getElementById("nome-barbearia").innerText = perfil.nomeBarbearia || "Profissional";
@@ -148,6 +157,20 @@
                 } else {
                     const iniciais = (perfil.nomeBarbearia || "AF").substring(0, 2).toUpperCase();
                     document.getElementById("iniciais").innerText = iniciais;
+                }
+
+                if (teamBrandingActive && perfil.logoUrl) {
+                    const logo = document.getElementById("foto-perfil");
+                    logo.src = perfil.logoUrl;
+                    logo.classList.remove("hidden");
+                    document.getElementById("iniciais").classList.add("hidden");
+                }
+
+                if (teamBrandingActive && /^#[0-9a-f]{6}$/i.test(perfil.corTema || "")) {
+                    document.documentElement.style.setProperty("--brand-color", perfil.corTema);
+                    document.getElementById("btn-agendar").style.background =
+                        `linear-gradient(135deg, ${perfil.corTema}, ${perfil.corTema}cc)`;
+                    document.getElementById("nome-barbearia").classList.add("brand-color");
                 }
 
                 // Capa

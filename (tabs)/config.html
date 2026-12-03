@@ -206,6 +206,58 @@
                     </div>
                 </div>
 
+                <section id="equipe-config" class="bg-card p-6 rounded-[2.5rem] border border-border shadow-xl">
+                    <h3 class="font-black text-white uppercase text-[10px] tracking-[0.2em]">Equipe</h3>
+                    <p id="equipe-aviso" class="text-neutral-500 text-xs mt-3">
+                        Disponível no Plano Equipe. Até 5 profissionais no total, incluindo você.
+                    </p>
+                    <div id="equipe-conteudo" class="hidden mt-5 space-y-4">
+                        <div class="flex gap-2">
+                            <input id="novo-profissional" maxlength="80" placeholder="Nome do profissional"
+                                class="min-w-0 flex-1 bg-black border border-white/10 rounded-xl p-3 text-sm outline-none focus:border-cyan-500">
+                            <button id="btn-adicionar-profissional" type="button"
+                                class="bg-cyan-500 text-black px-4 rounded-xl text-[9px] font-black uppercase">
+                                Adicionar
+                            </button>
+                        </div>
+                        <p id="limite-equipe" class="text-[10px] text-neutral-500"></p>
+                        <ul id="lista-profissionais" class="space-y-2"></ul>
+                        <a href="https://wa.me/5511930549420?text=Ol%C3%A1%2C%20sou%20assinante%20do%20Plano%20Equipe%20do%20Agenda%20F%C3%A1cil%20e%20preciso%20de%20suporte."
+                            target="_blank" rel="noopener noreferrer"
+                            class="block text-center bg-green-500/10 border border-green-500/20 text-green-400 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest">
+                            Suporte prioritário via WhatsApp
+                        </a>
+                    </div>
+                </section>
+
+                <section id="marca-config" class="bg-card p-6 rounded-[2.5rem] border border-border shadow-xl">
+                    <h3 class="font-black text-white uppercase text-[10px] tracking-[0.2em]">Marca da vitrine</h3>
+                    <p id="marca-aviso" class="text-neutral-500 text-xs mt-3">
+                        Logo e cores personalizadas estão disponíveis no Plano Equipe.
+                    </p>
+                    <div id="marca-conteudo" class="hidden mt-5 space-y-4">
+                        <label class="block text-[10px] uppercase font-black text-neutral-500 tracking-widest">
+                            Cor principal
+                            <select id="cor-marca" class="w-full mt-2 bg-black border border-white/10 rounded-xl p-3 text-sm">
+                                <option value="#22d3ee">Ciano</option>
+                                <option value="#a855f7">Roxo</option>
+                                <option value="#f97316">Laranja</option>
+                                <option value="#22c55e">Verde</option>
+                                <option value="#f43f5e">Rosa</option>
+                            </select>
+                        </label>
+                        <label class="block text-[10px] uppercase font-black text-neutral-500 tracking-widest">
+                            Logo (JPG, PNG ou WEBP; até 8 MB)
+                            <input id="logo-input" type="file" accept="image/jpeg,image/png,image/webp"
+                                class="w-full mt-2 text-xs">
+                        </label>
+                        <button id="btn-salvar-marca" type="button"
+                            class="w-full bg-cyan-500 text-black py-3 rounded-xl font-black text-[10px] uppercase tracking-widest">
+                            Salvar cor
+                        </button>
+                    </div>
+                </section>
+
                 <!-- MUDAR PLANO -->
                 <div class="bg-card p-8 rounded-[2.5rem] w-full text-center border border-cyan-500/30 shadow-2xl">
                     <div class="text-2xl font-black mb-6">Mudar plano</div>
@@ -314,7 +366,8 @@
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
-        import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, setDoc, collection, query, where, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCppcnfUc5N4xuWq0UUmg6_idNLY8vRQdw",
@@ -329,8 +382,13 @@
         const auth = getAuth(app);
         const storage = getStorage(app);
         const db = getFirestore(app);
+        const functions = getFunctions(app, "us-central1");
+        const adicionarProfissional = httpsCallable(functions, "adicionarProfissional");
+        const removerProfissional = httpsCallable(functions, "removerProfissional");
 
         let currentUser = null;
+        let perfilAtual = null;
+        let pararEscutaProfissionais = null;
 
         // ====================== UTILITÁRIOS DE IMAGEM ======================
         async function comprimirImagem(file, maxWidth = 800, quality = 0.8) {
@@ -457,6 +515,120 @@
                 alert("Erro ao salvar. Tente novamente.");
             }
         };
+
+        function equipeAtiva(perfil) {
+            const expiration = perfil.expiraEm && typeof perfil.expiraEm.toDate === "function"
+                ? perfil.expiraEm.toDate()
+                : null;
+            return perfil.statusPagamento === "ativo"
+                && perfil.statusAssinatura === "ativa"
+                && perfil.planoId === "equipe"
+                && expiration instanceof Date
+                && expiration > new Date();
+        }
+
+        function atualizarRecursosEquipe(perfil) {
+            const isTeam = equipeAtiva(perfil);
+            document.getElementById("equipe-conteudo").classList.toggle("hidden", !isTeam);
+            document.getElementById("marca-conteudo").classList.toggle("hidden", !isTeam);
+            document.getElementById("equipe-aviso").textContent = isTeam
+                ? "Até 5 profissionais no total, incluindo você."
+                : "Disponível no Plano Equipe. Até 5 profissionais no total, incluindo você.";
+            document.getElementById("marca-aviso").textContent = isTeam
+                ? "Sua logo e cor aparecem na vitrine e na página pública de agendamento."
+                : "Logo e cores personalizadas estão disponíveis no Plano Equipe.";
+            if (!isTeam && pararEscutaProfissionais) {
+                pararEscutaProfissionais();
+                pararEscutaProfissionais = null;
+            }
+            if (isTeam && pararEscutaProfissionais) {
+                pararEscutaProfissionais();
+            }
+            if (isTeam && currentUser) {
+                const professionalsQuery = query(
+                    collection(db, "profissionais"),
+                    where("ownerUid", "==", currentUser.uid),
+                    where("active", "==", true)
+                );
+                pararEscutaProfissionais = onSnapshot(professionalsQuery, (snapshot) => {
+                    const list = document.getElementById("lista-profissionais");
+                    const ownerName = perfil.nomeBarbearia || "Titular";
+                    list.replaceChildren();
+                    const owner = document.createElement("li");
+                    owner.className = "text-xs text-neutral-300";
+                    owner.textContent = `${ownerName} (titular)`;
+                    list.appendChild(owner);
+                    snapshot.forEach((professionalDoc) => {
+                        const item = document.createElement("li");
+                        item.className = "flex items-center justify-between bg-black/30 rounded-xl p-3 text-xs";
+                        const name = document.createElement("span");
+                        name.textContent = professionalDoc.data().name;
+                        const remove = document.createElement("button");
+                        remove.type = "button";
+                        remove.className = "text-red-400 font-bold";
+                        remove.textContent = "Remover";
+                        remove.addEventListener("click", async () => {
+                            try {
+                                await removerProfissional({ professionalId: professionalDoc.id });
+                            } catch (error) {
+                                alert(error.message || "Não foi possível remover o profissional.");
+                            }
+                        });
+                        item.append(name, remove);
+                        list.appendChild(item);
+                    });
+                    document.getElementById("limite-equipe").textContent =
+                        `${snapshot.size + 1} de 5 profissionais ativos`;
+                    document.getElementById("btn-adicionar-profissional").disabled = snapshot.size >= 4;
+                }, (error) => {
+                    console.error("Erro ao carregar profissionais:", error);
+                    mostrarToast("Não foi possível carregar a equipe.");
+                });
+            }
+        }
+
+        document.getElementById("btn-adicionar-profissional").addEventListener("click", async () => {
+            const nameInput = document.getElementById("novo-profissional");
+            try {
+                const result = await adicionarProfissional({ name: nameInput.value });
+                nameInput.value = "";
+                mostrarToast("Profissional adicionado!");
+                return result;
+            } catch (error) {
+                alert(error.message || "Não foi possível adicionar o profissional.");
+            }
+        });
+
+        document.getElementById("btn-salvar-marca").addEventListener("click", async () => {
+            if (!currentUser || !perfilAtual || !equipeAtiva(perfilAtual)) return;
+            try {
+                const color = document.getElementById("cor-marca").value;
+                await setDoc(doc(db, "perfis", currentUser.uid), { corTema: color }, { merge: true });
+                mostrarToast("Cor da vitrine salva!");
+            } catch (error) {
+                console.error("Erro ao salvar cor:", error);
+                alert("Não foi possível salvar a cor da vitrine.");
+            }
+        });
+
+        document.getElementById("logo-input").addEventListener("change", async (event) => {
+            const file = event.target.files[0];
+            if (!file || !currentUser || !perfilAtual || !equipeAtiva(perfilAtual)) return;
+            if (!validarImagem(file)) return;
+            try {
+                const compressed = await comprimirImagem(file, 600, 0.85);
+                const logoRef = ref(storage, `users/${currentUser.uid}/logo.jpg`);
+                await uploadBytes(logoRef, compressed);
+                const logoUrl = await getDownloadURL(logoRef);
+                await setDoc(doc(db, "perfis", currentUser.uid), { logoUrl }, { merge: true });
+                mostrarToast("Logo da vitrine atualizada!");
+            } catch (error) {
+                console.error("Erro ao atualizar logo:", error);
+                alert("Não foi possível atualizar a logo.");
+            } finally {
+                event.target.value = "";
+            }
+        });
 
         window.ativarNotificacoes = () => {
             Notification.requestPermission().then((s) => {
@@ -604,9 +776,23 @@
 
             // Carrega dados do perfil
             try {
-                const snap = await getDoc(doc(db, "perfis", user.uid));
+                const profileRef = doc(db, "perfis", user.uid);
+                const snap = await getDoc(profileRef);
                 if (snap.exists()) {
                     const data = snap.data();
+                    perfilAtual = data;
+                    atualizarRecursosEquipe(perfilAtual);
+                    if (perfilAtual.corTema) {
+                        document.getElementById("cor-marca").value = perfilAtual.corTema;
+                    }
+                    onSnapshot(profileRef, (profileSnap) => {
+                        if (!profileSnap.exists()) return;
+                        perfilAtual = profileSnap.data();
+                        atualizarRecursosEquipe(perfilAtual);
+                        if (perfilAtual.corTema) {
+                            document.getElementById("cor-marca").value = perfilAtual.corTema;
+                        }
+                    }, (error) => console.error("Erro ao acompanhar o perfil:", error));
 
                     // Nome
                     document.getElementById("display-nome-barber").innerText = data.nomeBarbearia || user.displayName || "Meu Negócio";
@@ -643,6 +829,7 @@
                 console.error("Erro ao carregar perfil:", e);
                 document.getElementById("display-nome-barber").innerText = user.displayName || "Meu Negócio";
             }
+
         });
     </script>
 </body>
