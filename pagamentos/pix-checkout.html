@@ -49,8 +49,8 @@
 
         <div
             class="qr-container mx-auto w-64 h-64 flex items-center justify-center shadow-[0_0_50px_rgba(34,211,238,0.15)]">
-            <img id="qr-code-img" src="/assets/img/QRcodeAgendaFacil.png" alt="QR Code PIX"
-                class="w-full h-full object-contain">
+            <p id="qr-placeholder" class="text-black text-xs font-semibold">Gerando Pix seguro...</p>
+            <img id="qr-code-img" alt="QR Code Pix dinâmico" class="hidden w-full h-full object-contain">
         </div>
 
         <div class="mt-8 space-y-6">
@@ -73,17 +73,12 @@
 
             <div class="bg-cyan-400/5 border border-cyan-400/10 p-5 rounded-[2rem]">
                 <p id="status-pagamento" class="text-[10px] text-cyan-400 font-black uppercase tracking-[0.2em] mb-1">
-                    Aguardando Pagamento
+                    Preparando pagamento
                 </p>
                 <p class="text-xs text-neutral-400 leading-relaxed">
-                    Assim que o banco confirmar o Pix, sua assinatura será ativada automaticamente sem precisar enviar comprovante.
+                    Após a confirmação do banco, sua assinatura será ativada automaticamente.
                 </p>
             </div>
-
-            <a href="/confirmAssinatura.html"
-                class="block gradient-cyan w-full py-5 rounded-[2rem] text-black font-black uppercase text-xs tracking-[0.2em] active:scale-95 transition-all shadow-xl shadow-cyan-500/10">
-                Verificar Status da Assinatura
-            </a>
 
             <p class="text-[8px] text-neutral-700 font-black uppercase tracking-widest">
                 O código expira em <span id="timer" class="text-neutral-500">30:00</span>
@@ -110,66 +105,105 @@
         const auth = getAuth(app);
 
         const params = new URLSearchParams(window.location.search);
-        const planParam = (params.get('plan') || 'pro').toLowerCase().trim();
+        const planId = (params.get('plan') || '').toLowerCase().trim();
         const planoResumoEl = document.getElementById('plano-resumo');
         const statusPagamentoEl = document.getElementById('status-pagamento');
         const qrImgEl = document.getElementById('qr-code-img');
+        const qrPlaceholderEl = document.getElementById('qr-placeholder');
         const pixInputEl = document.getElementById('pix-copy-paste');
 
-        // Tabela oficial de planos (evita confiar em valor arbitrário na URL)
         const planosConfig = {
             pro: { nome: 'Plano PRO', valor: 20.00 },
-            equipe: { nome: 'Plano Equipe', valor: 49.90 },
-            premium: { nome: 'Plano Equipe', valor: 49.90 }
+            equipe: { nome: 'Plano Equipe', valor: 49.90 }
         };
 
-        const planoAtual = planosConfig[planParam] || planosConfig.pro;
-        planoResumoEl.textContent = `${planoAtual.nome} • R$ ${planoAtual.valor.toFixed(2).replace('.', ',')}/mês`;
-
-        // Caso você já passe qr/copy via backend dinâmico, usa prioritarialmente
-        const qrBase64 = params.get('qr');
-        const copyFromUrl = params.get('copy');
-        if (qrBase64) {
-            qrImgEl.src = `data:image/png;base64,${qrBase64}`;
+        const planoAtual = planosConfig[planId];
+        if (planoAtual) {
+            planoResumoEl.textContent = `${planoAtual.nome} • R$ ${planoAtual.valor.toFixed(2).replace('.', ',')}/mês`;
+        } else {
+            planoResumoEl.textContent = "Plano inválido";
+            statusPagamentoEl.textContent = "Volte e escolha um plano válido.";
         }
-        if (copyFromUrl) {
-            pixInputEl.value = copyFromUrl;
-        }
-
-        // Ponto de extensão: se você tiver uma Cloud Function HTTP que gera Pix dinâmico,
-        // chame-a passando { plan: planParam, idToken } para obter { qrCodeBase64, pixCopiaCola }.
 
         let unsubscribePerfil = null;
+        let usuarioProcessado = null;
 
-        onAuthStateChanged(auth, (user) => {
+        onAuthStateChanged(auth, async (user) => {
+            if (user && usuarioProcessado === user.uid) return;
+
             if (unsubscribePerfil) {
                 unsubscribePerfil();
                 unsubscribePerfil = null;
             }
 
             if (!user) {
-                statusPagamentoEl.textContent = "Faça login para vincular o pagamento";
+                const returnTo = `pagamentos/pix-checkout.html?plan=${encodeURIComponent(planId)}`;
+                window.location.href = `/login.html?returnTo=${encodeURIComponent(returnTo)}`;
                 return;
             }
+
+            usuarioProcessado = user.uid;
 
             unsubscribePerfil = onSnapshot(doc(db, "perfis", user.uid), (docSnap) => {
                 if (!docSnap.exists()) return;
 
                 const dados = docSnap.data();
-                const agora = new Date();
                 const dataExpira = dados.expiraEm && typeof dados.expiraEm.toDate === "function"
                     ? dados.expiraEm.toDate()
                     : null;
 
-                const estaAtivo = (dados.statusPagamento === 'ativo' || dados.statusAssinatura === 'ativa' || dados.statusAssinatura === 'approved')
+                const estaAtivo = dados.statusPagamento === 'ativo'
+                    && dados.statusAssinatura === 'ativa'
                     && dataExpira
-                    && dataExpira > agora;
+                    && dataExpira > new Date();
 
                 if (estaAtivo) {
                     statusPagamentoEl.textContent = "Pagamento Confirmado!";
                     window.location.href = "/confirmAssinatura.html";
                 }
+            }, (error) => {
+                console.error("Erro ao acompanhar a assinatura:", error);
+                statusPagamentoEl.textContent = "Não foi possível acompanhar a confirmação.";
             });
+
+            if (!planoAtual) return;
+
+            try {
+                statusPagamentoEl.textContent = "Gerando seu Pix...";
+                const idToken = await user.getIdToken();
+                const response = await fetch(
+                    `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net/criarPixAssinatura`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "Authorization": `Bearer ${idToken}`,
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({ plan: planId })
+                    }
+                );
+                const result = await response.json();
+                if (!response.ok) {
+                    if (response.status === 409) {
+                        window.location.href = "/confirmAssinatura.html";
+                        return;
+                    }
+                    throw new Error(result.error || "Não foi possível gerar o Pix.");
+                }
+
+                qrImgEl.src = `data:image/png;base64,${result.qrCodeBase64}`;
+                qrImgEl.classList.remove("hidden");
+                qrPlaceholderEl.classList.add("hidden");
+                pixInputEl.value = result.pixCopiaCola;
+                statusPagamentoEl.textContent = "Aguardando Pagamento";
+            } catch (error) {
+                console.error("Erro ao gerar Pix:", error);
+                qrPlaceholderEl.textContent = "Pix indisponível";
+                statusPagamentoEl.textContent = error.message || "Não foi possível gerar o Pix.";
+            }
+        }, (error) => {
+            console.error("Erro ao verificar autenticação:", error);
+            statusPagamentoEl.textContent = "Não foi possível verificar sua sessão.";
         });
 
         // Timer de 30 min
@@ -184,11 +218,16 @@
             if (tempo > 0) tempo--;
         }, 1000);
 
-        window.copiarPix = () => {
+        window.copiarPix = async () => {
             if (!pixInputEl.value) return;
-            pixInputEl.select();
-            navigator.clipboard.writeText(pixInputEl.value);
-            statusPagamentoEl.textContent = "Código PIX copiado!";
+            try {
+                await navigator.clipboard.writeText(pixInputEl.value);
+                statusPagamentoEl.textContent = "Código Pix copiado!";
+            } catch (error) {
+                console.error("Erro ao copiar Pix:", error);
+                statusPagamentoEl.textContent = "Não foi possível copiar. Selecione o código manualmente.";
+                pixInputEl.select();
+            }
         };
     </script>
 </body>

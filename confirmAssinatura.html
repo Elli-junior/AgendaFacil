@@ -167,16 +167,10 @@
         const btnPrimary = document.getElementById('btn-primary');
         const btnPrint = document.getElementById('btn-print');
 
-        // Dados opcionais da URL apenas para pré-preencher enquanto aguarda o banco
-        const urlParams = new URLSearchParams(window.location.search);
-        const txUrl = urlParams.get('payment_id') || urlParams.get('id');
-        if (txUrl) {
-            transactionIdEl.textContent = txUrl;
-        }
-
         const formatarMoeda = (valor) => {
+            if (valor === null || valor === undefined || valor === "") return "--";
             const num = Number(valor);
-            if (isNaN(num)) return "R$ 20,00";
+            if (!Number.isFinite(num)) return "--";
             return `R$ ${num.toFixed(2).replace('.', ',')}`;
         };
 
@@ -185,9 +179,9 @@
             statusTitle.className = "text-cyan-400 text-sm mt-2 uppercase tracking-widest font-semibold";
             statusTitle.textContent = "Assinatura Ativa!";
 
-            planNameEl.textContent = dados.planoNome || "Plano Mensal";
-            amountPaidEl.textContent = formatarMoeda(dados.valorPago ?? 20);
-            transactionIdEl.textContent = dados.ultimoPagamentoId || txUrl || "Confirmado";
+            planNameEl.textContent = dados.planoNome || "--";
+            amountPaidEl.textContent = formatarMoeda(dados.valorPago);
+            transactionIdEl.textContent = dados.ultimoPagamentoId || "--";
 
             if (dados.expiraEm && typeof dados.expiraEm.toDate === "function") {
                 nextBillingEl.textContent = dados.expiraEm.toDate().toLocaleDateString('pt-BR');
@@ -205,8 +199,9 @@
             statusTitle.className = "text-amber-400 text-sm mt-2 uppercase tracking-widest font-semibold";
             statusTitle.textContent = "Aguardando Confirmação";
 
-            planNameEl.textContent = dados.planoNome || "Plano Mensal";
-            amountPaidEl.textContent = formatarMoeda(dados.valorPago ?? 20);
+            planNameEl.textContent = dados.planoNome || "--";
+            amountPaidEl.textContent = formatarMoeda(dados.valorPago);
+            transactionIdEl.textContent = dados.ultimoPagamentoId || "Aguardando...";
             nextBillingEl.textContent = "Pendente";
 
             statusMessage.textContent = "Ainda não recebemos a confirmação do pagamento. Se você já pagou o Pix, aguarde alguns segundos nesta tela.";
@@ -247,7 +242,8 @@
                     : null;
 
                 // Considera ativa se o status no banco for ativo/aprovado e não estiver vencido
-                const isAtiva = (dados.statusAssinatura === "ativa" || dados.statusAssinatura === "approved")
+                const isAtiva = dados.statusPagamento === "ativo"
+                    && dados.statusAssinatura === "ativa"
                     && dataExpira
                     && dataExpira > agora;
 

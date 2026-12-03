@@ -192,8 +192,9 @@
     </script>
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, onSnapshot, doc, updateDoc, deleteDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, onSnapshot, doc, deleteDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+        import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCppcnfUc5N4xuWq0UUmg6_idNLY8vRQdw",
@@ -207,6 +208,8 @@
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
         const auth = getAuth(app);
+        const functions = getFunctions(app, "us-central1");
+        const atualizarAssinaturaAdmin = httpsCallable(functions, "atualizarAssinaturaAdmin");
 
         // PRECAUÇÃO 1: IDs de Administradores Autorizados
         // Substitua pelo SEU UID que aparece no Firebase Auth
@@ -353,15 +356,7 @@
             if (!confirm(`Confirmar ${acao} para este cliente?`)) return;
 
             try {
-                const docRef = doc(db, "perfis", uid);
-                const novaExpira = new Date();
-                novaExpira.setDate(novaExpira.getDate() + 30); // Adiciona 30 dias
-
-                await updateDoc(docRef, {
-                    statusPagamento: status,
-                    expiraEm: status === 'ativo' ? novaExpira : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 dias se for reset
-                });
-
+                await atualizarAssinaturaAdmin({ uid, status });
                 console.log("Status atualizado com sucesso.");
             } catch (err) {
                 alert("Erro ao atualizar: " + err.message);

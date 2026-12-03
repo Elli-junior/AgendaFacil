@@ -140,10 +140,12 @@
         const auth = getAuth(app);
 
         let usuarioAtual = null;
+        let authPronto = false;
         const userStatusEl = document.getElementById('user-status');
 
         onAuthStateChanged(auth, (user) => {
             usuarioAtual = user;
+            authPronto = true;
             if (user) {
                 userStatusEl.textContent = `Logado como: ${user.email}`;
             } else {
@@ -152,14 +154,17 @@
         });
 
         window.selecionarPlano = (planId) => {
-            if (!usuarioAtual) {
-                // Salva o plano escolhido e redireciona para login/cadastro antes do Pix
-                sessionStorage.setItem('planoSelecionado', planId);
-                window.location.href = `login.html?redirect=contratacaoAssinatura.html`;
+            if (!authPronto) {
+                userStatusEl.textContent = "Aguarde a verificação da sua conta...";
                 return;
             }
 
-            // Vai na mesma aba passando apenas o ID do plano (o valor real vem do backend)
+            if (!usuarioAtual) {
+                const checkoutPath = `pagamentos/pix-checkout.html?plan=${encodeURIComponent(planId)}`;
+                window.location.href = `login.html?returnTo=${encodeURIComponent(checkoutPath)}`;
+                return;
+            }
+
             window.location.href = `pagamentos/pix-checkout.html?plan=${encodeURIComponent(planId)}`;
         };
     </script>

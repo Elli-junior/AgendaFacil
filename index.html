@@ -262,15 +262,17 @@
 
                 const dados = docSnap.data();
 
-                // Verifica expiração
-                if (dados.expiraEm) {
-                    const hoje = new Date();
-                    const expira = dados.expiraEm.toDate();
-                    if (hoje > expira && dados.statusPagamento !== "ativo") {
-                        console.log("Assinatura expirada");
-                        window.location.href = "contratacaoAssinatura.html?status=expirado";
-                        return;
-                    }
+                const expira = dados.expiraEm && typeof dados.expiraEm.toDate === "function"
+                    ? dados.expiraEm.toDate()
+                    : null;
+                const dentroDoPrazo = expira instanceof Date && expira > new Date();
+                const testeValido = dados.statusPagamento === "teste" && dentroDoPrazo;
+                const assinaturaValida = dados.statusPagamento === "ativo"
+                    && dados.statusAssinatura === "ativa"
+                    && dentroDoPrazo;
+                if (!testeValido && !assinaturaValida) {
+                    window.location.href = "contratacaoAssinatura.html?status=expirado";
+                    return;
                 }
 
                 // Mostra o dashboard
@@ -299,8 +301,11 @@
                 const statusTxt = document.getElementById("status-plano-texto");
                 const dataTxt = document.getElementById("data-expira-texto");
 
+                const dentroDoPrazo = expiraEm instanceof Date && expiraEm > new Date();
                 if (statusTxt) {
-                    statusTxt.innerText = data.statusPagamento === "ativo" ? "Plano PRO Ativo" : "Período de Teste";
+                    statusTxt.innerText = data.statusPagamento === "ativo" && data.statusAssinatura === "ativa"
+                        ? "Assinatura Ativa"
+                        : dentroDoPrazo ? "Período de Teste" : "Plano Expirado";
                 }
                 if (dataTxt && expiraEm) {
                     dataTxt.innerText = `Vence em: ${expiraEm.toLocaleDateString('pt-BR')}`;

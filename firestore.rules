@@ -10,12 +10,37 @@ service cloud.firestore {
       return isAuth() && request.auth.uid == userId;
     }
 
+    function billingFields() {
+      return [
+        "statusPagamento",
+        "statusAssinatura",
+        "expiraEm",
+        "valorPago",
+        "ultimoPagamentoId",
+        "ultimoPagamento",
+        "idTransacaoMP",
+        "metodoPagamento",
+        "planoAtivo",
+        "planoNome",
+        "planoId"
+      ];
+    }
+
+    function hasNoBillingFieldChanges(existingData, updatedData) {
+      return !updatedData.diff(existingData).affectedKeys().hasAny(billingFields());
+    }
+
     // PERFIS - leitura pública (vitrine e agendar precisam)
     match /perfis/{userId} {
       allow read: if true; // público
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId);
+      allow create: if false;
+      allow update: if isOwner(userId)
+        && hasNoBillingFieldChanges(resource.data, request.resource.data);
       allow delete: if false;
+    }
+
+    match /pagamentosProcessados/{paymentId} {
+      allow read, write: if false;
     }
 
     // SERVIÇOS - leitura pública

@@ -10,6 +10,10 @@ firebase-debug.*.log*
 # Firebase cache
 .firebase/
 
+# Service account credentials
+serviceAcount.json
+serviceAccount.json
+
 .
 # Firebase config
 
