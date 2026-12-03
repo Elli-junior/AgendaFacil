@@ -1,18 +1,20 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { setGlobalOptions } from "firebase-functions";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
-import { MercadoPagoConfig, Payment } from "mercadopago";
 
 initializeApp();
 
 setGlobalOptions({ maxInstances: 10, region: "us-central1" });
 
 const db = getFirestore();
-const mpAccessToken = defineSecret("MP_ACCESS_TOKEN");
+const abacatePayApiKey = defineSecret("ABACATEPAY_API_KEY");
+const abacatePayWebhookSecret = defineSecret("ABACATEPAY_WEBHOOK_SECRET");
+const abacatePayWebhookSigningKey =
+  "t9dXRhHHo3yDEj5pVDYz0frf7q6bMKyMRmxxCPIPp3RCplBfXRxqlC6ZpiWmOqj4L63qEaeUOtrCI8P0VMUgo6iIga2ri9ogaHFs0WIIywSMg0q7RmBfybe1E5XJcfC4IW3alNqym0tXoAKkzvfEjZxV6bE0oG2zJrNNYmUCKZyV0KZ3JS8Votf9EAWWYdiDkMkpbMdPggfh1EqHlVkMiTady6jOR3hyzGEHrIz2Ret0xHKMbiqkr9HS1JhNHDX9";
 const adminUids = new Set([
   "OCPRLvTdW7c3tJSJyWAy7On7ueE2",
   "Q9iCOeZgGEUVBTr380iliC9wZfm2",
@@ -56,6 +58,30 @@ function assertTeamPlan(profile) {
   if (!subscription.valid || subscription.planId !== "equipe") {
     throw new HttpsError("failed-precondition", "Este recurso exige o Plano Equipe ativo.");
   }
+}
+
+function safeEqualStrings(left, right) {
+  const leftBuffer = Buffer.from(left, "utf8");
+  const rightBuffer = Buffer.from(right, "utf8");
+  return leftBuffer.length > 0
+    && leftBuffer.length === rightBuffer.length
+    && timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function isValidAbacatePayWebhook(req) {
+  if (!Buffer.isBuffer(req.rawBody)) return false;
+
+  const receivedSecret = req.get("X-Webhook-Secret")
+    || (typeof req.query.webhookSecret === "string" ? req.query.webhookSecret : "");
+  if (!safeEqualStrings(receivedSecret, abacatePayWebhookSecret.value())) return false;
+
+  const signature = req.get("X-Webhook-Signature") || "";
+  const expectedSignature = createHmac("sha256", abacatePayWebhookSigningKey)
+    .update(req.rawBody)
+    .digest();
+  const receivedSignature = Buffer.from(signature, "base64");
+  return receivedSignature.length === expectedSignature.length
+    && timingSafeEqual(receivedSignature, expectedSignature);
 }
 
 async function ensureProfile(user, requestedBusinessName) {
@@ -549,7 +575,7 @@ export const criarPixAssinatura = onRequest({
     "https://agendafacil-1.web.app",
     "https://agendafacil-1.firebaseapp.com"
   ],
-  secrets: [mpAccessToken]
+  secrets: [abacatePayApiKey]
 }, async (req, res) => {
   if (req.method !== "POST") {
     res.set("Allow", "POST").status(405).json({ error: "Método não permitido." });
@@ -578,12 +604,9 @@ export const criarPixAssinatura = onRequest({
     return;
   }
 
+  let pendingPaymentRef = null;
   try {
     const user = await getAuth().getUser(decodedToken.uid);
-    if (!user.email) {
-      res.status(422).json({ error: "Sua conta precisa ter um e-mail para gerar o Pix." });
-      return;
-    }
     await ensureProfile(user);
     const profile = await db.collection("perfis").doc(user.uid).get();
     const profileData = profile.data();
@@ -600,95 +623,152 @@ export const criarPixAssinatura = onRequest({
       return;
     }
 
-    const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT;
-    if (!projectId) {
-      throw new Error("Firebase project ID is unavailable.");
-    }
-
-    const payment = new Payment(new MercadoPagoConfig({
-      accessToken: mpAccessToken.value()
-    }));
-    const result = await payment.create({
-      body: {
-        transaction_amount: plan.amount,
-        description: `${plan.name} - Agenda Fácil`,
-        payment_method_id: "pix",
-        payer: { email: user.email },
-        external_reference: user.uid,
-        metadata: { plan_id: planId, user_id: user.uid },
-        notification_url: `https://us-central1-${projectId}.cloudfunctions.net/webhookMercadoPago`
-      },
-      requestOptions: { idempotencyKey: randomUUID() }
+    const externalId = randomUUID();
+    const amount = Math.round(plan.amount * 100);
+    pendingPaymentRef = db.collection("pixPendentes").doc(externalId);
+    await pendingPaymentRef.create({
+      userId: user.uid,
+      planId,
+      amount,
+      status: "creating",
+      createdAt: FieldValue.serverTimestamp()
     });
 
-    const transactionData = result.point_of_interaction?.transaction_data;
+    const response = await fetch("https://api.abacatepay.com/v2/transparents/create", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${abacatePayApiKey.value()}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        method: "PIX",
+        data: {
+          amount,
+          description: `Agenda Facil - ${plan.name}`,
+          expiresIn: 1800,
+          externalId,
+          metadata: { userId: user.uid, planId }
+        }
+      })
+    });
+    const result = await response.json();
+    const charge = result?.data;
     if (
-      result.status !== "pending" ||
-      !transactionData?.qr_code_base64 ||
-      !transactionData.qr_code
+      !response.ok ||
+      result?.success !== true ||
+      charge?.status !== "PENDING" ||
+      charge.amount !== amount ||
+      typeof charge.id !== "string" ||
+      typeof charge.brCodeBase64 !== "string" ||
+      !charge.brCodeBase64.startsWith("data:image/") ||
+      typeof charge.brCode !== "string" ||
+      !charge.brCode
     ) {
-      throw new Error("Mercado Pago did not return Pix payment data.");
+      throw new Error("AbacatePay did not return valid Pix payment data.");
     }
 
+    await db.runTransaction(async (transaction) => {
+      const pendingPayment = await transaction.get(pendingPaymentRef);
+      if (!pendingPayment.exists) {
+        throw new Error("Pending Pix record was not found.");
+      }
+      if (pendingPayment.data().status !== "paid") {
+        transaction.update(pendingPaymentRef, {
+          status: "pending",
+          paymentId: charge.id,
+          expiresAt: charge.expiresAt ? new Date(charge.expiresAt) : null
+        });
+      }
+    });
+
     res.status(200).json({
-      paymentId: result.id,
-      qrCodeBase64: transactionData.qr_code_base64,
-      pixCopiaCola: transactionData.qr_code,
+      paymentId: charge.id,
+      qrCodeBase64: charge.brCodeBase64,
+      pixCopiaCola: charge.brCode,
       planName: plan.name,
       amount: plan.amount
     });
   } catch (error) {
-    console.error("Failed to create Mercado Pago Pix payment.", error);
+    if (pendingPaymentRef) {
+      try {
+        await db.runTransaction(async (transaction) => {
+          const pendingPayment = await transaction.get(pendingPaymentRef);
+          if (pendingPayment.exists && pendingPayment.data().status === "creating") {
+            transaction.update(pendingPaymentRef, { status: "creation_failed" });
+          }
+        });
+      } catch (stateError) {
+        console.error("Failed to update pending AbacatePay payment state.", stateError);
+      }
+    }
+    console.error("Failed to create AbacatePay Pix payment.", error);
     res.status(502).json({ error: "Não foi possível gerar o Pix. Tente novamente." });
   }
 });
 
-export const webhookMercadoPago = onRequest({ secrets: [mpAccessToken] }, async (req, res) => {
+export const webhookAbacatePay = onRequest({
+  secrets: [abacatePayWebhookSecret]
+}, async (req, res) => {
   if (req.method !== "POST") {
     res.set("Allow", "POST").status(405).send("Method not allowed.");
     return;
   }
 
-  const paymentId = String(req.body?.data?.id || req.query["data.id"] || "");
-  const eventType = req.body?.type || req.query.type;
-  if (eventType !== "payment" || !/^\d+$/.test(paymentId)) {
-    res.status(400).send("Invalid payment notification.");
+  if (!isValidAbacatePayWebhook(req)) {
+    res.status(401).send("Invalid webhook credentials or signature.");
+    return;
+  }
+
+  const event = req.body;
+  if (event?.event !== "transparent.completed") {
+    res.status(200).send("Event ignored.");
+    return;
+  }
+  if (event.devMode === true || event.data?.transparent?.devMode === true) {
+    res.status(200).send("Test payment ignored.");
+    return;
+  }
+
+  const charge = event.data?.transparent;
+  const paymentId = charge?.id;
+  const externalId = charge?.externalId;
+  if (
+    event.apiVersion !== 2 ||
+    typeof paymentId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(paymentId) ||
+    typeof externalId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(externalId) ||
+    charge.status !== "PAID" ||
+    event.data?.payerInformation?.method !== "PIX"
+  ) {
+    res.status(400).send("Invalid AbacatePay payment event.");
     return;
   }
 
   try {
-    const payment = new Payment(new MercadoPagoConfig({
-      accessToken: mpAccessToken.value()
-    }));
-    const result = await payment.get({ id: paymentId });
-    if (result.status !== "approved") {
-      res.status(200).send("Payment is not approved.");
-      return;
-    }
-
-    const userId = result.external_reference;
-    const planId = result.metadata?.plan_id;
-    const plan = Object.hasOwn(plans, planId) ? plans[planId] : null;
-    const amountInCents = Math.round(Number(result.transaction_amount) * 100);
-    if (
-      !userId ||
-      !plan ||
-      result.payment_method_id !== "pix" ||
-      result.currency_id !== "BRL" ||
-      amountInCents !== Math.round(plan.amount * 100)
-    ) {
-      res.status(400).send("Payment details do not match an active plan.");
-      return;
-    }
-
-    const profileRef = db.collection("perfis").doc(userId);
+    const pendingPaymentRef = db.collection("pixPendentes").doc(externalId);
     const processedPaymentRef = db.collection("pagamentosProcessados").doc(paymentId);
     const applied = await db.runTransaction(async (transaction) => {
       const processedPayment = await transaction.get(processedPaymentRef);
-      if (processedPayment.exists) {
-        return false;
+      if (processedPayment.exists) return false;
+
+      const pendingPayment = await transaction.get(pendingPaymentRef);
+      if (!pendingPayment.exists) {
+        throw new Error("Pending Pix record does not exist.");
+      }
+      const pendingData = pendingPayment.data();
+      const plan = Object.hasOwn(plans, pendingData.planId) ? plans[pendingData.planId] : null;
+      if (
+        !plan ||
+        charge.amount !== pendingData.amount ||
+        pendingData.amount !== Math.round(plan.amount * 100) ||
+        charge.metadata?.userId !== pendingData.userId ||
+        charge.metadata?.planId !== pendingData.planId
+      ) {
+        throw new Error("AbacatePay payment does not match the pending plan.");
       }
 
+      const profileRef = db.collection("perfis").doc(pendingData.userId);
       const profile = await transaction.get(profileRef);
       if (!profile.exists) {
         throw new Error("Payment owner profile does not exist.");
@@ -707,16 +787,21 @@ export const webhookMercadoPago = onRequest({ secrets: [mpAccessToken] }, async 
       transaction.update(profileRef, {
         statusPagamento: "ativo",
         statusAssinatura: "ativa",
-        planoId: planId,
+        planoId: pendingData.planId,
         planoNome: plan.name,
         valorPago: plan.amount,
         expiraEm: expiresAt,
         ultimoPagamentoId: paymentId,
         ultimoPagamento: FieldValue.serverTimestamp()
       });
+      transaction.update(pendingPaymentRef, {
+        status: "paid",
+        paymentId,
+        paidAt: FieldValue.serverTimestamp()
+      });
       transaction.create(processedPaymentRef, {
-        userId,
-        planId,
+        userId: pendingData.userId,
+        planId: pendingData.planId,
         processedAt: FieldValue.serverTimestamp()
       });
       return true;
@@ -724,7 +809,7 @@ export const webhookMercadoPago = onRequest({ secrets: [mpAccessToken] }, async 
 
     res.status(200).send(applied ? "Payment processed." : "Payment already processed.");
   } catch (error) {
-    console.error("Failed to process Mercado Pago notification.", error);
+    console.error("Failed to process AbacatePay notification.", error);
     res.status(500).send("Payment notification processing failed.");
   }
 });

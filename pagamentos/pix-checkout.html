@@ -191,11 +191,33 @@
                     throw new Error(result.error || "Não foi possível gerar o Pix.");
                 }
 
-                qrImgEl.src = `data:image/png;base64,${result.qrCodeBase64}`;
-                qrImgEl.classList.remove("hidden");
-                qrPlaceholderEl.classList.add("hidden");
+                if (
+                    typeof result.qrCodeBase64 !== "string" ||
+                    !result.qrCodeBase64 ||
+                    typeof result.pixCopiaCola !== "string" ||
+                    !result.pixCopiaCola
+                ) {
+                    throw new Error("A AbacatePay não retornou os dados do Pix.");
+                }
+
                 pixInputEl.value = result.pixCopiaCola;
-                statusPagamentoEl.textContent = "Aguardando Pagamento";
+                statusPagamentoEl.textContent = "Carregando QR Code...";
+                qrImgEl.onload = () => {
+                    qrImgEl.classList.remove("hidden");
+                    qrPlaceholderEl.classList.add("hidden");
+                    statusPagamentoEl.textContent = "Aguardando Pagamento";
+                };
+                qrImgEl.onerror = () => {
+                    qrImgEl.classList.add("hidden");
+                    qrPlaceholderEl.textContent = "QR Code indisponível";
+                    qrPlaceholderEl.classList.remove("hidden");
+                    statusPagamentoEl.textContent = pixInputEl.value
+                        ? "QR indisponível. Use o código Pix Copia e Cola."
+                        : "Não foi possível carregar os dados do Pix.";
+                };
+                qrImgEl.src = result.qrCodeBase64.startsWith("data:image/")
+                    ? result.qrCodeBase64
+                    : `data:image/png;base64,${result.qrCodeBase64}`;
             } catch (error) {
                 console.error("Erro ao gerar Pix:", error);
                 qrPlaceholderEl.textContent = "Pix indisponível";
