@@ -1,10 +1,11 @@
+<!DOCTYPE html>
 <html lang="pt-BR">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Assinatura Confirmada - Agenda Fácil</title>
-    <link rel="icon" width="822" href="assets/img/LogoAgendaFacil.png" type="image/x-icon">
+    <title>Status da Assinatura - Agenda Fácil</title>
+    <link rel="icon" href="assets/img/LogoAgendaFacil.png" type="image/x-icon">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
     <style>
@@ -19,95 +20,44 @@
             border: 1px solid #2D2D2D;
         }
 
-        .success-checkmark {
-            width: 80px;
-            height: 80px;
+        .status-badge {
+            width: 96px;
+            height: 96px;
             margin: 0 auto;
-        }
-
-        .check-icon {
-            width: 100px;
-            height: 100px;
-            position: relative;
             border-radius: 50%;
-            border: 4px solid #22d3ee;
-            background: linear-gradient(135deg, rgba(34, 211, 238, 0.1), rgba(6, 182, 212, 0.05));
             display: flex;
             align-items: center;
             justify-content: center;
-            animation: pulse-ring 2s infinite;
-            box-shadow: 0 0 20px rgba(34, 211, 238, 0.3);
+            transition: all 0.4s ease;
         }
 
-        .check-icon img {
-            width: 70px;
-            height: 70px;
-            object-fit: contain;
-            filter: drop-shadow(0 0 8px rgba(34, 211, 238, 0.4));
+        .status-loading {
+            border: 4px solid #f59e0b;
+            background: rgba(245, 158, 11, 0.1);
+            box-shadow: 0 0 20px rgba(245, 158, 11, 0.25);
+            animation: pulse-ring 1.8s infinite;
         }
 
-        .icon-line {
-            height: 5px;
-            background-color: #22d3ee;
-            display: block;
-            border-radius: 2px;
-            position: absolute;
-            z-index: 10;
+        .status-active {
+            border: 4px solid #22d3ee;
+            background: linear-gradient(135deg, rgba(34, 211, 238, 0.15), rgba(6, 182, 212, 0.05));
+            box-shadow: 0 0 25px rgba(34, 211, 238, 0.35);
         }
 
-        .icon-line.line-tip {
-            top: 46px;
-            left: 14px;
-            width: 25px;
-            transform: rotate(45deg);
-            animation: icon-line-tip 0.75s;
-        }
-
-        .icon-line.line-long {
-            top: 38px;
-            right: 8px;
-            width: 47px;
-            transform: rotate(-45deg);
-            animation: icon-line-long 0.75s;
-        }
-
-        @keyframes icon-line-tip {
-            0% {
-                width: 0;
-                left: 1px;
-                top: 19px;
-            }
-
-            100% {
-                width: 25px;
-                left: 14px;
-                top: 46px;
-            }
-        }
-
-        @keyframes icon-line-long {
-            0% {
-                width: 0;
-                right: 46px;
-                top: 54px;
-            }
-
-            100% {
-                width: 47px;
-                right: 8px;
-                top: 38px;
-            }
+        .status-error {
+            border: 4px solid #ef4444;
+            background: rgba(239, 68, 68, 0.1);
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.25);
         }
 
         @keyframes pulse-ring {
             0%, 100% {
-                box-shadow: 0 0 20px rgba(34, 211, 238, 0.3);
                 transform: scale(1);
+                opacity: 1;
             }
-
             50% {
-                box-shadow: 0 0 30px rgba(34, 211, 238, 0.5);
-                transform: scale(1.02);
+                transform: scale(1.04);
+                opacity: 0.85;
             }
         }
 
@@ -119,10 +69,14 @@
             .no-print {
                 display: none;
             }
-
             body {
                 background: white;
                 color: black;
+            }
+            .card-dark {
+                background: white;
+                border: 1px solid #ccc;
+                box-shadow: none;
             }
         }
     </style>
@@ -131,52 +85,60 @@
 <body class="flex items-center justify-center min-h-screen p-4">
 
     <div class="max-w-md w-full card-dark rounded-[2.5rem] shadow-2xl overflow-hidden border border-white/5">
-        <div class="pt-12 pb-6 text-center">
-            <div class="success-checkmark mb-6">
-                <div class="check-icon">
-                    <img src="assets/img/iconeAgendaFacil.png" class="w-16 h-16" alt="Check Icon">
-                </div>
+        <!-- Cabeçalho -->
+        <div class="pt-12 pb-6 text-center px-6">
+            <div id="status-circle" class="status-badge status-loading mb-6">
+                <img src="assets/img/iconeAgendaFacil.png" class="w-14 h-14 object-contain" alt="Agenda Fácil">
             </div>
             <h1 class="text-2xl font-bold italic">Agenda <span class="text-cyan-400">Fácil</span></h1>
-            <p class="text-gray-400 text-sm mt-2 uppercase tracking-widest font-semibold">Assinatura Ativa!</p>
+            <p id="status-title" class="text-amber-400 text-sm mt-2 uppercase tracking-widest font-semibold">
+                Verificando Pagamento...
+            </p>
         </div>
 
+        <!-- Detalhes do Comprovante -->
         <div class="px-8 pb-8">
-            <div class="bg-black/20 rounded-2xl p-5 border border-white/5 mb-6 space-y-4">
+            <div id="receipt-box" class="bg-black/20 rounded-2xl p-5 border border-white/5 mb-6 space-y-4">
                 <div class="flex justify-between items-center">
                     <span class="text-gray-500 text-[10px] uppercase font-bold">Plano</span>
-                    <span class="text-cyan-400 font-bold text-sm" id="plan-name italic">Carregando...</span>
+                    <span class="text-cyan-400 font-bold text-sm italic" id="plan-name">Carregando...</span>
                 </div>
                 <div class="flex justify-between items-center border-t border-white/5 pt-4">
-                    <span class="text-gray-500 text-[10px] uppercase font-bold">Valor Pago</span>
-                    <span class="text-white font-bold text-sm" id="amount-paid">R$ 90,90</span>
+                    <span class="text-gray-500 text-[10px] uppercase font-bold">Valor</span>
+                    <span class="text-white font-bold text-sm" id="amount-paid">--</span>
                 </div>
                 <div class="flex justify-between items-center border-t border-white/5 pt-4">
-                    <span class="text-gray-500 text-[10px] uppercase font-bold">Expira em</span>
+                    <span class="text-gray-500 text-[10px] uppercase font-bold">Válido até</span>
                     <span class="text-white font-bold text-sm" id="next-billing">--/--/----</span>
                 </div>
             </div>
-            <p class="text-center text-[10px] text-gray-500 mb-8 uppercase tracking-wider leading-relaxed">
-                Sua conta foi atualizada com sucesso. <br> O comprovante está disponível para impressão.
+
+            <p id="status-message" class="text-center text-xs text-gray-400 mb-8 leading-relaxed">
+                Aguardando a confirmação automática do banco. Se você pagou via Pix, esta tela atualizará sozinha em instantes.
             </p>
+
+            <!-- Botões de Ação -->
             <div class="space-y-3 no-print">
-                <button onclick="window.location.href='index.html'"
-                    class="btn-teal w-full text-black font-bold py-4 rounded-2xl uppercase tracking-widest text-xs shadow-lg hover:scale-[1.02] transition">
+                <button id="btn-primary" onclick="window.location.href='index.html'"
+                    class="btn-teal w-full text-white font-bold py-4 rounded-2xl uppercase tracking-widest text-xs shadow-lg hover:scale-[1.02] transition">
                     Acessar Meu Painel
                 </button>
-                <button onclick="window.print()"
-                    class="w-full bg-white/5 border border-white/10 text-gray-400 font-bold py-3 rounded-2xl text-[10px] uppercase tracking-widest hover:bg-white/10 transition">
+                <button id="btn-print" onclick="window.print()" disabled
+                    class="w-full bg-white/5 border border-white/10 text-gray-500 font-bold py-3 rounded-2xl text-[10px] uppercase tracking-widest transition opacity-50 cursor-not-allowed">
                     Imprimir Comprovante
                 </button>
             </div>
         </div>
 
+        <!-- Rodapé -->
         <div class="bg-black/20 py-4 px-8 text-center border-t border-white/5">
-            <p class="text-[9px] text-gray-600 font-mono uppercase">ID: <span id="transaction-id">------</span></p>
+            <p class="text-[9px] text-gray-500 font-mono uppercase">
+                ID Transação: <span id="transaction-id">Aguardando...</span>
+            </p>
         </div>
     </div>
-   <script type="module">
-        // 1. Importamos apenas o que o navegador consegue usar
+
+    <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getFirestore, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
@@ -190,54 +152,116 @@
             appId: "1:862585496599:web:2a360f1147a334d1342852"
         };
 
-        // 2. Inicializa o Firebase
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
         const auth = getAuth(app);
 
-        // 3. LÓGICA DE EXIBIÇÃO (Dados da URL)
-        const carregarDadosComprovante = () => {
-            const urlParams = new URLSearchParams(window.location.search);
+        // Elementos da DOM
+        const statusCircle = document.getElementById('status-circle');
+        const statusTitle = document.getElementById('status-title');
+        const statusMessage = document.getElementById('status-message');
+        const planNameEl = document.getElementById('plan-name');
+        const amountPaidEl = document.getElementById('amount-paid');
+        const nextBillingEl = document.getElementById('next-billing');
+        const transactionIdEl = document.getElementById('transaction-id');
+        const btnPrimary = document.getElementById('btn-primary');
+        const btnPrint = document.getElementById('btn-print');
 
-            const plano = urlParams.get('plan') || "Plano Profissional";
-            const valorRaw = urlParams.get('valor') || "90.90"; 
-            const idTransacao = urlParams.get('id') || "MP-" + Math.random().toString(36).substring(2, 9).toUpperCase();
+        // Dados opcionais da URL apenas para pré-preencher enquanto aguarda o banco
+        const urlParams = new URLSearchParams(window.location.search);
+        const txUrl = urlParams.get('payment_id') || urlParams.get('id');
+        if (txUrl) {
+            transactionIdEl.textContent = txUrl;
+        }
 
-            // Atualiza a tela
-            const planEl = document.getElementById('plan-name italic'); 
-            if (planEl) planEl.textContent = plano;
-
-            document.getElementById('amount-paid').textContent = `R$ ${parseFloat(valorRaw).toFixed(2).replace('.', ',')}`;
-            document.getElementById('transaction-id').textContent = idTransacao;
-
-            // Data de Expiração (Calculada para exibição no comprovante)
-            const dataExpira = new Date();
-            dataExpira.setDate(dataExpira.getDate() + 30);
-            document.getElementById('next-billing').textContent = dataExpira.toLocaleDateString('pt-BR');
+        const formatarMoeda = (valor) => {
+            const num = Number(valor);
+            if (isNaN(num)) return "R$ 20,00";
+            return `R$ ${num.toFixed(2).replace('.', ',')}`;
         };
 
-        // 4. VERIFICAÇÃO EM TEMPO REAL (Para mostrar os dados reais do banco)
-        onAuthStateChanged(auth, (user) => {
-            if (user) {
-                // Fica "ouvindo" o perfil do usuário
-                onSnapshot(doc(db, "perfis", user.uid), (snap) => {
-                    if (snap.exists()) {
-                        const dados = snap.data();
-                        
-                        // Se o Webhook já atualizou o banco, mostramos a data real aqui
-                        if (dados.expiraEm) {
-                            const expiraReal = dados.expiraEm.toDate();
-                            document.getElementById('next-billing').textContent = expiraReal.toLocaleDateString('pt-BR');
-                        }
-                    }
-                });
-            } else {
-                console.warn("Usuário não logado.");
-            }
-        });
+        const renderizarAtivo = (dados) => {
+            statusCircle.className = "status-badge status-active mb-6";
+            statusTitle.className = "text-cyan-400 text-sm mt-2 uppercase tracking-widest font-semibold";
+            statusTitle.textContent = "Assinatura Ativa!";
 
-        // Inicia a carga dos dados da URL ao abrir a página
-        carregarDadosComprovante();
+            planNameEl.textContent = dados.planoNome || "Plano Mensal";
+            amountPaidEl.textContent = formatarMoeda(dados.valorPago ?? 20);
+            transactionIdEl.textContent = dados.ultimoPagamentoId || txUrl || "Confirmado";
+
+            if (dados.expiraEm && typeof dados.expiraEm.toDate === "function") {
+                nextBillingEl.textContent = dados.expiraEm.toDate().toLocaleDateString('pt-BR');
+            }
+
+            statusMessage.innerHTML = "Sua conta foi liberada com sucesso.<br>O comprovante oficial já está disponível para impressão.";
+
+            // Habilita impressão
+            btnPrint.disabled = false;
+            btnPrint.className = "w-full bg-white/5 border border-white/10 text-gray-300 font-bold py-3 rounded-2xl text-[10px] uppercase tracking-widest hover:bg-white/10 transition cursor-pointer";
+        };
+
+        const renderizarPendente = (dados = {}) => {
+            statusCircle.className = "status-badge status-loading mb-6";
+            statusTitle.className = "text-amber-400 text-sm mt-2 uppercase tracking-widest font-semibold";
+            statusTitle.textContent = "Aguardando Confirmação";
+
+            planNameEl.textContent = dados.planoNome || "Plano Mensal";
+            amountPaidEl.textContent = formatarMoeda(dados.valorPago ?? 20);
+            nextBillingEl.textContent = "Pendente";
+
+            statusMessage.textContent = "Ainda não recebemos a confirmação do pagamento. Se você já pagou o Pix, aguarde alguns segundos nesta tela.";
+        };
+
+        const renderizarNaoLogado = () => {
+            statusCircle.className = "status-badge status-error mb-6";
+            statusTitle.className = "text-red-400 text-sm mt-2 uppercase tracking-widest font-semibold";
+            statusTitle.textContent = "Sessão Não Encontrada";
+
+            planNameEl.textContent = "--";
+            amountPaidEl.textContent = "--";
+            nextBillingEl.textContent = "--/--/----";
+            transactionIdEl.textContent = "Não autenticado";
+
+            statusMessage.textContent = "Faça login na sua conta para verificar o status da sua assinatura.";
+            btnPrimary.textContent = "Fazer Login";
+            btnPrimary.onclick = () => window.location.href = 'login.html';
+        };
+
+        // Escuta autenticação e alterações no Firestore em tempo real
+        onAuthStateChanged(auth, (user) => {
+            if (!user) {
+                renderizarNaoLogado();
+                return;
+            }
+
+            onSnapshot(doc(db, "perfis", user.uid), (snap) => {
+                if (!snap.exists()) {
+                    renderizarPendente();
+                    return;
+                }
+
+                const dados = snap.data();
+                const agora = new Date();
+                const dataExpira = dados.expiraEm && typeof dados.expiraEm.toDate === "function"
+                    ? dados.expiraEm.toDate()
+                    : null;
+
+                // Considera ativa se o status no banco for ativo/aprovado e não estiver vencido
+                const isAtiva = (dados.statusAssinatura === "ativa" || dados.statusAssinatura === "approved")
+                    && dataExpira
+                    && dataExpira > agora;
+
+                if (isAtiva) {
+                    renderizarAtivo(dados);
+                } else {
+                    renderizarPendente(dados);
+                }
+            }, (error) => {
+                console.error("Erro ao consultar perfil:", error);
+                statusTitle.textContent = "Erro ao Verificar";
+                statusMessage.textContent = "Não foi possível consultar sua assinatura agora. Tente atualizar a página.";
+            });
+        });
     </script>
 </body>
 
