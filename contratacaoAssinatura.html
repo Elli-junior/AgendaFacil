@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Escolha seu Plano - Agenda Fácil</title>
+    <link rel="icon" href="assets/img/LogoAgendaFacil.png" type="image/x-icon">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
     <style>
@@ -15,8 +16,8 @@
         }
         .card-plan:hover { 
             border-color: #22d3ee; 
-            transform: translateY(-10px);
-            box-shadow: 0 20px 40px rgba(34, 211, 238, 0.1);
+            transform: translateY(-6px);
+            box-shadow: 0 20px 40px rgba(34, 211, 238, 0.12);
         }
         .btn-cyan {
             background: linear-gradient(135deg, #0891b2, #1e3a8a);
@@ -28,99 +29,140 @@
 </head>
 <body class="min-h-screen flex flex-col items-center justify-center p-6">
 
-    <div class="text-center mb-12">
+    <div class="text-center mb-10">
         <h1 class="text-4xl font-bold italic mb-2">Agenda <span class="text-cyan-400">Fácil</span></h1>
-        <p class="text-gray-500 uppercase tracking-[0.3em] text-xs font-bold">Escolha a sua evolução</p>
+        <p class="text-gray-400 uppercase tracking-[0.25em] text-xs font-bold">Escolha o plano ideal para o seu negócio</p>
+        <p id="user-status" class="text-xs text-cyan-400 mt-3 font-medium">Verificando sua conta...</p>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-6xl w-full">
         
+        <!-- Plano Teste Grátis -->
         <div class="card-plan rounded-[2.5rem] p-8 flex flex-col">
             <div class="mb-8">
-                <h2 class="text-xl font-bold text-gray-400">Plano Basic</h2>
+                <h2 class="text-xl font-bold text-gray-300">Teste Grátis</h2>
                 <div class="flex items-baseline mt-4">
                     <span class="text-4xl font-bold text-white">R$ 0</span>
-                    <span class="text-gray-500 ml-2">/sempre</span>
+                    <span class="text-gray-500 ml-2">/7 dias</span>
                 </div>
             </div>
             
-            <ul class="space-y-4 mb-10 flex-1 text-sm text-gray-500">
-                <li class="flex items-center">✅ Até 50 agendamentos /mês</li>
-                <li class="flex items-center">✅ Cadastro de Clientes básico</li>
-                <li class="flex items-center">✅ Apenas 1 profissional</li>
-                <li class="flex items-center">❌ Sem Confirmações Automáticas</li>
-                <li class="flex items-center">❌ Sem Relatórios Financeiros</li>
+            <ul class="space-y-4 mb-10 flex-1 text-sm text-gray-400">
+                <li class="flex items-center">✅ Até 15 agendamentos para testar</li>
+                <li class="flex items-center">✅ Link de agendamento online</li>
+                <li class="flex items-center">✅ 1 profissional</li>
+                <li class="flex items-center text-gray-600">❌ Sem Confirmações Automáticas</li>
+                <li class="flex items-center text-gray-600">❌ Sem Relatórios Financeiros</li>
             </ul>
 
-            <a href="https://agendafacil.buzz" target="_blank">
-                <button class="btn-cyan w-full py-4 rounded-2xl text-black font-bold uppercase text-[10px] tracking-widest hover:scale-105 transition shadow-lg shadow-cyan-900/40">
-                    Plano Atual
-                </button>
+            <a href="index.html"
+                class="block text-center bg-white/5 border border-white/10 w-full py-4 rounded-2xl text-gray-300 font-bold uppercase text-xs tracking-widest hover:bg-white/10 transition">
+                Acessar Painel Grátis
             </a>
         </div>
 
-        <div class="card-plan rounded-[2.5rem] p-8 flex flex-col border-cyan-400/30 relative overflow-hidden">
-            <div class="absolute top-0 right-0 pro-badge px-6 py-1 text-[10px] font-bold text-black uppercase tracking-widest rounded-bl-2xl">
-                Recomendado
+        <!-- Plano PRO (Foco Principal - R$ 20,00) -->
+        <div class="card-plan rounded-[2.5rem] p-8 flex flex-col border-2 border-cyan-400/60 relative overflow-hidden">
+            <div class="absolute top-0 right-0 pro-badge px-6 py-1.5 text-[10px] font-bold text-black uppercase tracking-widest rounded-bl-2xl">
+                Mais Escolhido
             </div>
 
             <div class="mb-8">
                 <h2 class="text-xl font-bold text-cyan-400">Plano PRO</h2>
                 <div class="flex items-baseline mt-4">
-                    <span class="text-4xl font-bold text-white">R$ 30,90</span>
+                    <span class="text-4xl font-bold text-white">R$ 20,00</span>
                     <span class="text-gray-400 ml-2">/mês</span>
-                    <span class="ml-2 text-[10px] bg-white/10 px-2 py-1 rounded text-cyan-400 font-bold italic">VALOR TESTE</span>
                 </div>
+                <p class="text-xs text-gray-400 mt-1">Menos de R$ 0,67 por dia</p>
             </div>
             
-            <ul class="space-y-4 mb-10 flex-1 text-sm text-gray-300">
+            <ul class="space-y-4 mb-10 flex-1 text-sm text-gray-200">
                 <li class="flex items-center text-cyan-400 font-semibold">✨ Agendamentos Ilimitados</li>
-                <li class="flex items-center">✅ Link de Agendamento Próprio</li>
+                <li class="flex items-center">✅ Link de Agendamento Próprio (Bio)</li>
                 <li class="flex items-center">✅ Confirmação Automática no Sistema</li>
                 <li class="flex items-center">✅ Cadastro Completo de Serviços</li>
                 <li class="flex items-center">✅ Controle Financeiro Básico</li>
-                <li class="flex items-center text-gray-500">❌ Limite de 1 profissional/agenda</li>
+                <li class="flex items-center text-gray-500">❌ 1 profissional/agenda</li>
             </ul>
 
-            <a href="https://agendafacil.buzz/pagamentos/pix-checkout.html?plan=PRO%20Mensal&amount=30.90" target="_blank">
-                <button class="btn-cyan w-full py-4 rounded-2xl text-black font-bold uppercase text-[10px] tracking-widest hover:scale-105 transition shadow-lg shadow-cyan-900/40">
-                    Assinar Agora
-                </button>
-            </a>
+            <button onclick="selecionarPlano('pro')"
+                class="btn-cyan w-full py-4 rounded-2xl text-white font-bold uppercase text-xs tracking-widest hover:scale-[1.02] transition shadow-lg shadow-cyan-900/40 cursor-pointer">
+                Assinar PRO Agora
+            </button>
         </div>
 
+        <!-- Plano Premium -->
         <div class="card-plan rounded-[2.5rem] p-8 flex flex-col border-purple-500/20 relative overflow-hidden">
             <div class="mb-8">
-                <h2 class="text-xl font-bold text-cyan-400">Plano Premium</h2>
+                <h2 class="text-xl font-bold text-cyan-400">Plano Equipe</h2>
                 <div class="flex items-baseline mt-4">
-                    <span class="text-4xl font-bold text-white">R$ 90,90</span>
+                    <span class="text-4xl font-bold text-white">R$ 49,90</span>
                     <span class="text-gray-400 ml-2">/mês</span>
-                    <span class="ml-2 text-[10px] bg-white/10 px-2 py-1 rounded text-cyan-400 font-bold italic">VALOR TESTE</span>
                 </div>
+                <p class="text-xs text-gray-400 mt-1">Ideal para salões e barbearias maiores</p>
             </div>
             
             <ul class="space-y-4 mb-10 flex-1 text-sm text-gray-300">
                 <li class="flex items-center text-cyan-400 font-semibold">🚀 Tudo do Plano PRO +</li>
-                <li class="flex items-center">✅ Multi-Profissionais (Até 5 funcionários)</li>
-                <li class="flex items-center">✅ Painel Financeiro Avançado (Gráficos)</li>
-                <li class="flex items-center">✅ Bloqueio de Clientes Faltosos (Blacklist)</li>
-                <li class="flex items-center">✅ Customização Visual (Sua logo e cores)</li>
-                <li class="flex items-center">✅ Suporte Prioritário VIP via WhatsApp</li>
+                <li class="flex items-center">✅ Até 5 Profissionais na mesma agenda</li>
+                <li class="flex items-center">✅ Painel Financeiro Avançado</li>
+                <li class="flex items-center">✅ Bloqueio de Clientes Faltosos</li>
+                <li class="flex items-center">✅ Logo e Cores Personalizadas</li>
+                <li class="flex items-center">✅ Suporte Prioritário via WhatsApp</li>
             </ul>
 
-            <a href="https://agendafacil.buzz/pagamentos/pix-checkout.html?plan=Premium%20Mensal&amount=90.90" target="_blank">
-                <button class="btn-cyan w-full py-4 rounded-2xl text-black font-bold uppercase text-[10px] tracking-widest hover:scale-105 transition shadow-lg shadow-cyan-900/40">
-                    Assinar Agora
-                </button>
-            </a>
+            <button onclick="selecionarPlano('equipe')"
+                class="btn-cyan w-full py-4 rounded-2xl text-white font-bold uppercase text-xs tracking-widest hover:scale-[1.02] transition shadow-lg shadow-cyan-900/40 cursor-pointer">
+                Assinar Plano Equipe
+            </button>
         </div>
 
     </div>
 
-    <p class="mt-12 text-gray-600 text-[10px] uppercase tracking-widest text-center">
-        Pagamento processado com segurança via <br>
-        <span class="font-bold text-blue-500">Mercado Pago</span>
+    <p class="mt-12 text-gray-500 text-xs uppercase tracking-widest text-center">
+        Liberação imediata via Pix • Processado com segurança pelo <span class="font-bold text-blue-400">Mercado Pago</span>
     </p>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCppcnfUc5N4xuWq0UUmg6_idNLY8vRQdw",
+            authDomain: "agendafacil-1.firebaseapp.com",
+            projectId: "agendafacil-1",
+            storageBucket: "agendafacil-1.firebasestorage.app",
+            messagingSenderId: "862585496599",
+            appId: "1:862585496599:web:2a360f1147a334d1342852"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+
+        let usuarioAtual = null;
+        const userStatusEl = document.getElementById('user-status');
+
+        onAuthStateChanged(auth, (user) => {
+            usuarioAtual = user;
+            if (user) {
+                userStatusEl.textContent = `Logado como: ${user.email}`;
+            } else {
+                userStatusEl.textContent = "Crie sua conta ou faça login ao selecionar um plano";
+            }
+        });
+
+        window.selecionarPlano = (planId) => {
+            if (!usuarioAtual) {
+                // Salva o plano escolhido e redireciona para login/cadastro antes do Pix
+                sessionStorage.setItem('planoSelecionado', planId);
+                window.location.href = `login.html?redirect=contratacaoAssinatura.html`;
+                return;
+            }
+
+            // Vai na mesma aba passando apenas o ID do plano (o valor real vem do backend)
+            window.location.href = `pagamentos/pix-checkout.html?plan=${encodeURIComponent(planId)}`;
+        };
+    </script>
 
 </body>
 </html>
