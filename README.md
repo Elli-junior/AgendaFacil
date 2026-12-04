@@ -17,6 +17,14 @@
 - Gere um segredo aleatório com pelo menos 32 caracteres usando `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Use o mesmo valor ao cadastrar `ABACATEPAY_WEBHOOK_SECRET` no Firebase e ao criar o webhook no dashboard AbacatePay.
 - No dashboard AbacatePay, cadastre o endpoint `https://us-central1-agendafacil-1.cloudfunctions.net/webhookAbacatePay` e assine o evento `transparent.completed`.
 - O webhook valida o segredo e a assinatura HMAC, confere o plano e o valor da cobrança e registra cada pagamento uma única vez. Eventos de teste não ativam assinaturas reais.
+- O Kronos usa a API do Gemini somente por uma Cloud Function autenticada. O teste dá acesso durante os 7 dias, o PRO inclui 100 mensagens por mês (renovadas no primeiro dia do mês) e o Plano Equipe é ilimitado. Configure a chave privada fora do código:
+
+  ```sh
+  firebase functions:secrets:set KRONOS_GEMINI_API_KEY
+  firebase deploy --only functions
+  ```
+
+- Desative o chatbot público antigo no Dify. O ID usado pelo widget antigo era público e não aplicava as regras de assinatura nem os limites do Kronos.
 - Publique as telas após configurar o backend: `firebase deploy --only hosting`.
 - Para pagamentos reais, use uma chave de produção AbacatePay (`abc_prod_...`) e conclua a verificação da conta. Chaves de teste (`abc_dev_...`) não ativam assinaturas.
 - No deploy, confirme a remoção de eventuais funções antigas do Mercado Pago quando o Firebase CLI solicitar; o checkout legado foi aposentado.

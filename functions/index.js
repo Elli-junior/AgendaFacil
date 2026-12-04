@@ -13,8 +13,10 @@ setGlobalOptions({ maxInstances: 10, region: "us-central1" });
 const db = getFirestore();
 const abacatePayApiKey = defineSecret("ABACATEPAY_API_KEY");
 const abacatePayWebhookSecret = defineSecret("ABACATEPAY_WEBHOOK_SECRET");
+const kronosGeminiApiKey = defineSecret("KRONOS_GEMINI_API_KEY");
 const abacatePayWebhookSigningKey =
   "t9dXRhHHo3yDEj5pVDYz0frf7q6bMKyMRmxxCPIPp3RCplBfXRxqlC6ZpiWmOqj4L63qEaeUOtrCI8P0VMUgo6iIga2ri9ogaHFs0WIIywSMg0q7RmBfybe1E5XJcfC4IW3alNqym0tXoAKkzvfEjZxV6bE0oG2zJrNNYmUCKZyV0KZ3JS8Votf9EAWWYdiDkMkpbMdPggfh1EqHlVkMiTady6jOR3hyzGEHrIz2Ret0xHKMbiqkr9HS1JhNHDX9";
+const kronosProMonthlyLimit = 100;
 const adminUids = new Set([
   "OCPRLvTdW7c3tJSJyWAy7On7ueE2",
   "Q9iCOeZgGEUVBTr380iliC9wZfm2",
@@ -123,6 +125,163 @@ export const inicializarPerfil = onCall(async (request) => {
   const user = await getAuth().getUser(request.auth.uid);
   const created = await ensureProfile(user, request.data?.nomeBarbearia);
   return { created };
+});
+
+export const consultarKronos = onCall({
+  secrets: [kronosGeminiApiKey],
+  timeoutSeconds: 60
+}, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Faça login para usar o Kronos.");
+  }
+
+  const message = typeof request.data?.message === "string"
+    ? request.data.message.trim()
+    : "";
+  const history = request.data?.history;
+  if (
+    message.length < 1 ||
+    message.length > 2000 ||
+    !Array.isArray(history) ||
+    history.length > 10 ||
+    history.some((entry) =>
+      !entry ||
+      !["user", "model"].includes(entry.role) ||
+      typeof entry.text !== "string" ||
+      entry.text.length < 1 ||
+      entry.text.length > 2000
+    ) ||
+    history.reduce((total, entry) => total + entry.text.length, message.length) > 10000
+  ) {
+    throw new HttpsError("invalid-argument", "Mensagem ou histórico inválido.");
+  }
+
+  const ownerUid = request.auth.uid;
+  const profileRef = db.collection("perfis").doc(ownerUid);
+  const usageRef = db.collection("kronosUso").doc(ownerUid);
+  const currentPeriod = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit"
+  }).format(new Date());
+  const access = await db.runTransaction(async (transaction) => {
+    const profileSnap = await transaction.get(profileRef);
+    if (!profileSnap.exists) {
+      throw new HttpsError("not-found", "Perfil não encontrado.");
+    }
+
+    const profile = profileSnap.data();
+    const subscription = getSubscription(profile);
+    if (!subscription.valid) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Seu teste ou assinatura expirou. Assine um plano para continuar usando o Kronos."
+      );
+    }
+
+    if (!subscription.isTrial && !["pro", "equipe"].includes(subscription.planId)) {
+      throw new HttpsError("failed-precondition", "Seu plano não permite usar o Kronos.");
+    }
+
+    if (subscription.isTrial || subscription.planId === "equipe") {
+      return {
+        plan: subscription.isTrial ? "teste" : "equipe",
+        remainingMessages: null,
+        reserved: false
+      };
+    }
+
+    const usageSnap = await transaction.get(usageRef);
+    const usage = usageSnap.exists ? usageSnap.data() : {};
+    const used = usage.period === currentPeriod ? Number(usage.messages) : 0;
+    if (!Number.isInteger(used) || used < 0) {
+      throw new HttpsError("internal", "Não foi possível validar o limite mensal do Kronos.");
+    }
+    if (used >= kronosProMonthlyLimit) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "Você atingiu as 100 mensagens mensais do Kronos no Plano PRO. O limite reinicia no próximo mês."
+      );
+    }
+
+    transaction.set(usageRef, {
+      period: currentPeriod,
+      messages: used + 1,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    return {
+      plan: "pro",
+      remainingMessages: kronosProMonthlyLimit - used - 1,
+      reserved: true
+    };
+  });
+
+  try {
+    const apiKey = kronosGeminiApiKey.value();
+    if (!apiKey) {
+      throw new Error("KRONOS_GEMINI_API_KEY is not configured.");
+    }
+
+    const contents = history.map((entry) => ({
+      role: entry.role,
+      parts: [{ text: entry.text }]
+    }));
+    contents.push({ role: "user", parts: [{ text: message }] });
+
+    const response = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        signal: AbortSignal.timeout(45000),
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{
+              text: "Você é Kronos, o assistente do Agenda Fácil. Responda em português brasileiro, com clareza e objetividade. Ajude com dúvidas sobre o uso do Agenda Fácil, organização de agenda, atendimento e gestão de barbearias e salões. Você não acessa os dados da conta, não executa ações no sistema e não deve afirmar que criou, alterou ou consultou agendamentos, clientes, pagamentos ou configurações. Não invente recursos ou dados da conta; quando não souber, diga isso e indique o painel ou o suporte."
+            }]
+          },
+          contents,
+          generationConfig: { maxOutputTokens: 600, temperature: 0.6 }
+        })
+      }
+    );
+
+    const result = await response.json();
+    const reply = result?.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text || "")
+      .join("")
+      .trim();
+    if (!response.ok || !reply) {
+      throw new Error(`Gemini request failed with status ${response.status}.`);
+    }
+
+    return {
+      reply,
+      plan: access.plan,
+      remainingMessages: access.remainingMessages,
+      monthlyLimit: access.plan === "pro" ? kronosProMonthlyLimit : null
+    };
+  } catch (error) {
+    if (access.reserved) {
+      try {
+        await db.runTransaction(async (transaction) => {
+          const usageSnap = await transaction.get(usageRef);
+          if (!usageSnap.exists) return;
+          const usage = usageSnap.data();
+          if (usage.period === currentPeriod && Number.isInteger(usage.messages) && usage.messages > 0) {
+            transaction.update(usageRef, { messages: usage.messages - 1 });
+          }
+        });
+      } catch (rollbackError) {
+        console.error("Failed to restore Kronos monthly quota.", rollbackError);
+      }
+    }
+    console.error("Failed to generate Kronos response.", error);
+    throw new HttpsError("unavailable", "O Kronos está indisponível agora. Tente novamente mais tarde.");
+  }
 });
 
 export const criarAgendamentoPublico = onCall(async (request) => {
